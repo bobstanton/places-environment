@@ -1,14 +1,3 @@
-.tide-table-loading,
-.tide-chart-loading,
-.weather-widget-loading,
-.weather-chart-loading,
-.weather-forecast-loading,
-.weather-template-loading,
-.weather-table-loading {
-  padding: var(--size-4-8);
-  text-align: center;
-}
-
 .tide-table-container {
   width: 100%;
   position: relative;
@@ -415,16 +404,6 @@
   color: var(--text-muted);
 }
 
-
-
-
-
-
-
-
-
-
-
 .solar-band-legend {
   display: flex;
   flex-wrap: wrap;
@@ -471,7 +450,6 @@
   border-radius: 0;
   background: #f59e0b;
 }
-
 
 .tide-table-container:hover .places-floating-buttons,
 .tide-chart-container:hover .places-floating-buttons,
@@ -646,11 +624,6 @@
   
 }
 
-.theme-dark .tide-loading-spinner {
-  border-color: var(--background-modifier-border);
-  border-top-color: var(--interactive-accent);
-}
-
 .theme-dark .tide-chart-container {
   background: var(--background-primary-alt);
 }
@@ -677,7 +650,6 @@
   border-bottom: 1px solid var(--background-modifier-border);
 }
 
-
 .tide-moon-info {
   margin: var(--size-4-1) 0;
   padding: var(--size-4-1) var(--size-4-2);
@@ -690,7 +662,6 @@
   color: var(--text-muted);
   font-style: italic;
 }
-
 
 .setting-item-description a {
   color: var(--interactive-accent);
@@ -729,7 +700,6 @@
 .place-suggestion-item .tide-station-id {
   display: inline;  
 }
-
 
 .weather-widget {
   display: flex;
@@ -799,7 +769,6 @@
 .weather-detail-value {
   color: var(--text-normal);
 }
-
 
 .weather-widget-sparkline {
   display: flex;
@@ -979,12 +948,6 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.places-environment-weather-popup-date,
-.places-environment-weather-popup-label {
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-}
-
 .places-environment-weather-popup-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1085,7 +1048,6 @@
 .weather-template-content {
   padding: var(--size-4-2);
 }
-
 
 .weather-template-default {
   padding: var(--size-4-3);
@@ -1522,7 +1484,6 @@
 .places-data-freshness-stale::before {
   content: "⚠ ";
 }
-
 
 .places-environment-help-table {
   width: 100%;

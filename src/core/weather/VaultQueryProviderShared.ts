@@ -1,6 +1,22 @@
-import type { ProviderRefreshContext, ProviderTableDefinition } from 'vaultquery/provider-types';
-import { VALUE_DETAILS } from "places-shared/settings";
+import type { ProviderDefinitionBlockContext, ProviderRefreshContext, ProviderTableDefinition } from 'vaultquery/provider-types';
+import { completionDetail } from "places-shared/services";
+import { CodeBlockReader } from "places-shared/settings";
+import { resolveNoteTextValues } from "places-shared/utils";
 export { providerExpiresAt } from 'places-shared/settings';
+
+export interface ProviderBlockKeys {
+  noteText: readonly string[];
+  colonText: string[];
+}
+
+export function parseProviderBlock<T>(source: string, context: ProviderDefinitionBlockContext, keys: ProviderBlockKeys, build: (block: CodeBlockReader) => T): T | Promise<T> {
+  const block = new CodeBlockReader(source, { colonTextKeys: keys.colonText });
+  const resolve = context.resolveNoteText;
+
+  if (!resolve) return build(block);
+
+  return resolveNoteTextValues(block.values, keys.noteText, text => resolve(text)).then(() => build(block));
+}
 
 export function refreshesFromSource(context: ProviderRefreshContext): boolean {
   return context.existingStatus.some(status =>
@@ -44,6 +60,6 @@ export function parseRequestedTableList(value: string | undefined, aliasToTable:
   })));
 }
 
-export function sharedValueCompletions(key: string): Array<{ label: string; detail: string }> {
-  return Object.entries(VALUE_DETAILS[key] ?? {}).map(([label, detail]) => ({ label, detail }));
+export function sharedValueCompletions(details: Record<string, string>, defaultValue?: string) {
+  return Object.entries(details).map(([label, detail]) => ({ label, detail: completionDetail(detail, label === defaultValue) }));
 }

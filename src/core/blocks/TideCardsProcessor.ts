@@ -1,13 +1,14 @@
+import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { createTideButtons } from './TideButtons';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
 import { renderFreshnessIndicator } from './FreshnessIndicator';
-import { TideCodeBlockSettings, TideData, SolarEvent, TideDescription, tideUnitToUnitsSystem, TideCodeBlockDefaultSettings } from 'places-environment/core';
-import { groupTidesByDay } from 'places-environment/core';
+import { TideCodeBlockSettings, TideData, SolarEvent, TideDescription, tideUnitToUnitsSystem, TideCodeBlockDefaultSettings } from '../types';
+import { groupTidesByDay } from '../utilities/TideUtilities';
 import { renderTideStationInfo } from '../utilities/TideTableData';
 import { renderTideStationMapIfRequested } from '../utilities/TideStationMap';
-import { parseNaiveTimestamp } from 'places-environment/core';
-import { TideDataService } from 'places-environment/core';
+import { parseNaiveTimestamp } from '../utilities/TideTime';
+import { TideDataService } from '../services/TideDataService';
 import { getElevationUnit } from "places-shared/units";
 import { DateParser } from "places-shared/settings";
 import { BaseEnvironmentProcessor } from './BaseEnvironmentProcessor';
@@ -22,14 +23,12 @@ export class TideCardsProcessor extends BaseEnvironmentProcessor {
     this.tideDataService = tideDataService;
   }
 
-  async processCodeBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
+  async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
     await this.renderCodeBlock(source, el, ctx, {
-      loadingClass: 'tide-table-loading',
-      loadingText: 'Loading tide data...',
       errorMessage: 'Failed to render tide cards',
       refreshLabel: 'Refresh tide cards',
       render: async (forceRefresh) => {
-        const settings = this.tideDataService.parseCodeBlockSettings(source, ctx);
+        const settings = this.tideDataService.parseCodeBlockSettings(source.settings, ctx);
 
         settings.forceRefresh = forceRefresh;
         const tideData = await this.tideDataService.getTideData(settings);
@@ -43,8 +42,8 @@ export class TideCardsProcessor extends BaseEnvironmentProcessor {
     });
   }
 
-  private renderTideCards(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: string): void {
-    _placesDom.emptyElement(el);
+  private renderTideCards(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
+    this.clearOutput(el);
     _placesDom.addClass(el, 'tide-table-container');
 
     if (settings.showStation) {

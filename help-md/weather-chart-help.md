@@ -3,11 +3,11 @@ id: weather-chart-help
 title: Weather Chart Help
 ---
 
-# 📈 Weather Chart Help
+# 📈 Weather chart help
 
 Display hourly weather data as an interactive chart: multiple variables, dual Y-axes, and multiple locations on one canvas.
 
-## Basic Usage
+## Basic usage
 
 ~~~places-weather-chart
 coordinates: 41.408, -75.662
@@ -26,14 +26,14 @@ height: 500px
 units: imperial
 ~~~
 
-## Multiple Locations
+## Multiple locations
 
 ~~~places-weather-chart
 coordinates: 41.408, -75.662; 40.986, -75.195
 hourly: temperature_2m
 ~~~
 
-## Daytime Hours Only
+## Daytime hours only
 
 ~~~places-weather-chart
 coordinates: 41.408, -75.662
@@ -42,7 +42,7 @@ startTime: 6am
 endTime: 9pm
 ~~~
 
-## High-Resolution (15-minute) Data
+## High-resolution (15-minute) data
 
 `minutely15:` plots 15-minute resolution data.
 
@@ -58,26 +58,26 @@ Hourly and minutely15 series can share one chart; the minutely15 labels pick up 
 
 ## Settings
 
-| Setting         | Description                                                                                                                                                                            | Examples                                      |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| coordinates     | `lat, lon` or `Name: lat, lon` (or use frontmatter Location)                                                                                                                           | 41.408, -75.662                               |
-| location        | Alternative to coordinates using the same named-coordinate format                                                                                                                      | 41.408, -75.662                               |
-| hourly          | Hourly variables to chart                                                                                                                                                              | **temperature_2m**                            |
-| minutely15      | 15-minute resolution variables for higher precision                                                                                                                                    |                                               |
-| startDate       | Start date                                                                                                                                                                             | **today**, tomorrow, +3d, 2025-08-15          |
-| endDate         | End date                                                                                                                                                                               | **+3d**, +5d, +1w, 2025-08-20                 |
-| startTime       | Filter hours from this time (e.g., `6`, `6am`, `06:00`)                                                                                                                                | 6am, 14:00                                    |
-| endTime         | Filter hours until this time (e.g., `21`, `9pm`, `21:00`)                                                                                                                              | 6pm, 18:00                                    |
-| height          | Chart height                                                                                                                                                                           | **400px**, 50vh                               |
-| width           | Width of everything the block renders, its legend and info included. A percentage measures the note's width, vw the window's                                                           | **100%**, 400px                               |
-| units           | Unit system. Defaults to the global units setting                                                                                                                                      | metric, imperial                              |
-| cache           | How long cached data stays fresh: a duration, an expiration date (a bare date expires at the end of that day), or `forever`                                                            | **true**, false, forever, 30m, 7d, 2027-01-01 |
-| cellSelection   | Grid cell preference                                                                                                                                                                   | **land**, sea, nearest                        |
-| daily           | Daily weather variables to chart                                                                                                                                                       | temperature_2m_max, precipitation_sum         |
-| days            | Calendar days to display when `endDate` is omitted                                                                                                                                     | 1, 3, **7**, 14                               |
-| queryParameters | UI controls that adjust the block without editing it; `queryParametersPosition`, `queryParametersLayout`, and `queryParametersCollapsed` place them. See `places-queryparameters-help` | `- name: limit`                               |
+| Setting         | Description                                                                                                                                                                            | Examples                                                                        |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| coordinates     | Location in latitude, longitude order                                                                                                                                                  | `41.408, -75.662`<br>`Scranton: 41.408, -75.662`<br>Omitted - use the note’s `Location` property |
+| location        | Alternative to coordinates using the same named-coordinate format                                                                                                                      | 41.408, -75.662                                                                 |
+| hourly          | Hourly variables to chart                                                                                                                                                              | **temperature_2m**                                                              |
+| minutely15      | 15-minute resolution variables for higher precision                                                                                                                                    |                                                                                 |
+| startDate       | Start date                                                                                                                                                                             | **today**                                                                       |
+| endDate         | End date                                                                                                                                                                               | **+3d**                                                                         |
+| startTime       | Filter hours from this time                                                                                                                                                            | `6`, `6am`, `06:00`                                                             |
+| endTime         | Filter hours until this time                                                                                                                                                           | `21`, `9pm`, `21:00`                                                            |
+| height          | Chart height                                                                                                                                                                           | **400px**                                                                       |
+| width           | Total block width including the legend and information panel                                                                                                                           | **100%** - full note width<br>`100vw` - full window width                       |
+| units           | Measurement system                                                                                                                                                                     | `metric`, `imperial`<br>Omitted - use global units                              |
+| cache           | How long cached data stays fresh                                                                                                                                                       | **true** - use the default lifetime<br>`1h` - one hour<br>`2027-01-01` - expire at the end of that day<br>`forever` - never expire |
+| cellSelection   | Grid cell preference near the coast                                                                                                                                                    | **land** - prefer land<br>`sea` - prefer water<br>`nearest` - use the closest cell regardless of surface |
+| daily           | Daily weather variables to chart                                                                                                                                                       | temperature_2m_max, precipitation_sum                                           |
+| days            | Calendar days to display when `endDate` is omitted                                                                                                                                     | **7**                                                                           |
+| queryParameters | UI controls that adjust the block without editing it; `queryParametersPosition`, `queryParametersLayout`, and `queryParametersCollapsed` place them. See `places-queryparameters-help` | `queryParameters:`<br>`  - name: limit`<br>`    type: int`<br>`    default: 10` |
 
-## Hourly Variables
+## Hourly variables
 
 Common hourly variables for charting:
 

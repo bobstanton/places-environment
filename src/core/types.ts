@@ -1,6 +1,7 @@
 import { UnitsSystem } from "places-shared/units";
 import { Coordinate } from "places-shared/geo";
 import { CACHE_DEFAULT, type CachePolicy } from "places-shared/settings";
+import type { NoaaDatum } from "./api-services/NoaaApiService";
 
 export type TideHeightUnit = 'ft' | 'm';
 
@@ -19,10 +20,6 @@ export interface TideStation {
   reference_id?: string;  
   state: string;  
   timeZone?: string;  
-  capabilities: {
-    predictions: boolean;
-    hourly: boolean;
-  };
   datum_supported: string[];
 }
 
@@ -98,7 +95,7 @@ export interface TideCodeBlockSettings {
   days: number;
   startDate?: Date;
   endDate?: Date;
-  datum: string;
+  datum: NoaaDatum;
   units: UnitsSystem;
   height: string;
   showStation: boolean;
@@ -123,17 +120,3 @@ export const TideCodeBlockDefaultSettings: Omit<TideCodeBlockSettings, 'units'> 
   days: 2,
   cachePolicy: CACHE_DEFAULT
 };
-
-export interface NoaaTideResponse {
-  predictions?: Array<{
-    t: string;  
-    v: string;  
-    type?: string;  
-  }>;
-  metadata?: {
-    id: string;
-    name: string;
-    lat: string;
-    lon: string;
-  };
-}

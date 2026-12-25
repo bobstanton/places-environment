@@ -1,11 +1,12 @@
+import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { createTideButtons } from './TideButtons';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
 import { renderFreshnessIndicator } from './FreshnessIndicator';
-import { TideCodeBlockSettings, TideData, TideCodeBlockDefaultSettings } from 'places-environment/core';
+import { TideCodeBlockSettings, TideData, TideCodeBlockDefaultSettings } from '../types';
 import { buildTideEvents, tideEventsToRows, buildTideMoonPhaseRows, renderTideStationInfo } from '../utilities/TideTableData';
 import { renderTideStationMapIfRequested } from '../utilities/TideStationMap';
-import { TideDataService } from 'places-environment/core';
+import { TideDataService } from '../services/TideDataService';
 import { BaseEnvironmentProcessor } from './BaseEnvironmentProcessor';
 import type { EnvironmentPluginHost } from './EnvironmentPluginHost';
 import { renderSettingsTraceIfRequested } from './SettingsDebugTrace';
@@ -18,14 +19,12 @@ export class TideTableProcessor extends BaseEnvironmentProcessor {
     this.tideDataService = tideDataService;
   }
 
-  async processCodeBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
+  async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
     await this.renderCodeBlock(source, el, ctx, {
-      loadingClass: 'tide-table-loading',
-      loadingText: 'Loading tide data...',
       errorMessage: 'Failed to render tide table',
       refreshLabel: 'Refresh tide table',
       render: async (forceRefresh) => {
-        const settings = this.tideDataService.parseCodeBlockSettings(source, ctx);
+        const settings = this.tideDataService.parseCodeBlockSettings(source.settings, ctx);
 
         settings.forceRefresh = forceRefresh;
         const tideData = await this.tideDataService.getTideData(settings);
@@ -39,9 +38,8 @@ export class TideTableProcessor extends BaseEnvironmentProcessor {
     });
   }
 
-  private renderTideTable(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: string): void {
-    _placesDom.emptyElement(el);
-    _placesDom.removeClass(el, 'tide-loading');
+  private renderTideTable(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
+    this.clearOutput(el);
 
     const container = _placesDom.createDiv(el, 'tide-table-container');
 

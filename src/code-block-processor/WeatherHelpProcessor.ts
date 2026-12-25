@@ -1,6 +1,7 @@
+import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { type MarkdownPostProcessorContext, Component, type App, loadPrism, setIcon } from "obsidian";
-import { renderProviderTables } from "../core/blocks/renderProviderTables";
+import { renderProviderTables } from "places-environment/core/blocks/renderProviderTables";
 import { renderError } from "places-shared/utils";
 import type { RenderContext } from '../generated-help/types.generated';
 
@@ -63,51 +64,51 @@ export class WeatherHelpProcessor {
     };
   }
 
-  processGeneralHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processGeneralHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-weather-help');
   }
 
-  processChartHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processChartHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-weather-chart-help');
   }
 
-  processTableHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processTableHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-weather-table-help');
   }
 
-  processTemplateHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processTemplateHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-weather-template-help');
   }
 
-  processTideHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processTideHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-tide-help');
   }
 
-  processTideTableHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processTideTableHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-tide-table-help');
   }
 
-  processTideCardsHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processTideCardsHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-tide-cards-help');
   }
 
-  processTideChartHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processTideChartHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-tide-chart-help');
   }
 
-  processSolarHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processSolarHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-solar-help');
   }
 
-  processSolarTableHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processSolarTableHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-solar-table-help');
   }
 
-  processSolarChartHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processSolarChartHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-solar-chart-help');
   }
 
-  processVaultQueryHelp(_source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
+  processVaultQueryHelp(_source: ExtensionBlockInput, el: HTMLElement, _ctx: MarkdownPostProcessorContext): void {
     this.renderHelp(el, 'places-vaultquery-tables-help');
   }
 

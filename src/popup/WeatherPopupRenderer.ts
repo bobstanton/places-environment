@@ -13,6 +13,7 @@ export function createWeatherPopupRenderer(): PopupDomRenderer {
 }
 
 export function renderWeatherPopup(request: PopupDomRendererRequest): void {
+  request.setNoteAction(null);
   const { container } = request;
   const weather = normalizeDailyWeather(request.context);
   const { code: weatherCode, high: temperatureHigh, low: temperatureLow, summary, units } = weather;
@@ -31,7 +32,7 @@ export function renderWeatherPopup(request: PopupDomRendererRequest): void {
   });
   const date = formatWeatherDate(weather.date);
 
-  if (date) heading.createDiv({ cls: 'places-environment-weather-popup-date', text: date });
+  if (date) heading.createDiv({ cls: 'places-environment-weather-popup-date places-popup-meta', text: date });
 
   const metrics = root.createDiv({ cls: 'places-environment-weather-popup-metrics' });
 
@@ -57,7 +58,7 @@ interface DailyWeather {
   wind?: number;
   gusts?: number;
   direction?: number;
-  units: 'imperial' | 'metric';
+  units: 'imperial' | 'metric' | undefined;
 }
 
 function normalizeDailyWeather(context: Readonly<Record<string, unknown>>): DailyWeather {
@@ -72,7 +73,7 @@ function normalizeDailyWeather(context: Readonly<Record<string, unknown>>): Dail
     wind: finiteNumber(context.wind_speed_10m_max),
     gusts: finiteNumber(context.wind_gusts_10m_max),
     direction: finiteNumber(context.wind_direction_10m_dominant),
-    units: context.units === 'imperial' ? 'imperial' : 'metric',
+    units: context.units === 'imperial' || context.units === 'metric' ? context.units : undefined,
   };
 
   if (weather.code === undefined && weather.high === undefined && weather.low === undefined && !weather.summary) {
@@ -86,12 +87,12 @@ function appendMetric(container: HTMLElement, label: string, value: string | und
   if (!value) return;
   const metric = container.createDiv({ cls: 'places-environment-weather-popup-metric' });
 
-  metric.createDiv({ cls: 'places-environment-weather-popup-label', text: label });
+  metric.createDiv({ cls: 'places-environment-weather-popup-label places-popup-meta', text: label });
   metric.createDiv({ cls: 'places-environment-weather-popup-value', text: value });
 }
 
-function formatTemperature(value: number | undefined, units: 'imperial' | 'metric'): string | undefined {
-  if (value === undefined) return undefined;
+function formatTemperature(value: number | undefined, units: 'imperial' | 'metric' | undefined): string | undefined {
+  if (value === undefined || !units) return undefined;
 
   return `${Math.round(value)}${WEATHER_UNITS[units].temperature}`;
 }
@@ -102,7 +103,7 @@ function formatPrecipitation(weather: DailyWeather): string | undefined {
 
   if (probability !== undefined && probability > 0) parts.push(`${Math.round(probability)}%`);
 
-  if (amount !== undefined && amount > 0) {
+  if (units && amount !== undefined && amount > 0) {
     const precision = units === 'imperial' ? 2 : 1;
 
     parts.push(`${trimFixed(amount, precision)} ${WEATHER_UNITS[units].precipitation}`);
@@ -114,7 +115,7 @@ function formatPrecipitation(weather: DailyWeather): string | undefined {
 function formatWind(weather: DailyWeather): string | undefined {
   const { wind: speed, gusts, direction, units } = weather;
 
-  if (speed === undefined && gusts === undefined && direction === undefined) return undefined;
+  if (!units || (speed === undefined && gusts === undefined && direction === undefined)) return undefined;
 
   const speedUnit = WEATHER_UNITS[units].windSpeed;
   const parts: string[] = [];

@@ -1,3 +1,4 @@
+import { resolveMarkerIcon } from "places-shared/map";
 import * as _placesDom from 'places-shared/utils';
 import type { BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
 import type { MapHostServices } from "places-shared/services";
@@ -7,8 +8,8 @@ import { resolveHostMapConfig } from "places-shared/services";
 import { km, formatKmInSystem } from "places-shared/units";
 import { formatDisplayCoordinate, logger } from "places-shared/utils";
 import type { EnvironmentPluginHost } from '../blocks/EnvironmentPluginHost';
-import { TideCodeBlockSettings, TideData, tideUnitToUnitsSystem } from 'places-environment/core';
-import { tideStationTitle, tideStationTypeLabel } from './TideTableData';
+import { TideCodeBlockSettings, TideData, tideUnitToUnitsSystem } from '../types';
+import { tideStationName, tideStationTypeLabel } from './TideTableData';
 
 const TIDE_MAP_HEIGHT = '300px';
 
@@ -31,12 +32,12 @@ export async function renderTideStationMap(host: MapHostServices, container: HTM
     id: `tide-station:${station.id}`,
     latitude: station.lat,
     longitude: station.lon,
-    name: tideStationTitle(station),
+    name: tideStationName(station),
     icon: '🌊',
     subtitle: [
       tideStationTypeLabel(station.type),
       station.distance_km !== undefined ? `${formatKmInSystem(km(station.distance_km), unitsSystem, 1)} from the requested location` : undefined,
-    ].filter(Boolean).join(' · ') || undefined,
+    ].filter(Boolean).join(', ') || undefined,
   }];
 
   const requested = tideData.metadata.requestedLocation;
@@ -47,7 +48,7 @@ export async function renderTideStationMap(host: MapHostServices, container: HTM
       latitude: requested.latitude,
       longitude: requested.longitude,
       name: 'Requested location',
-      icon: '📍',
+      icon: resolveMarkerIcon(),
       subtitle: formatDisplayCoordinate(requested),
     });
   }

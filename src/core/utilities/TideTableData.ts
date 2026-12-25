@@ -1,8 +1,8 @@
 import * as _placesDom from 'places-shared/utils';
-import { TideCodeBlockSettings, TideData, TideStation, tideUnitToUnitsSystem } from 'places-environment/core';
+import { TideCodeBlockSettings, TideData, TideStation, tideUnitToUnitsSystem } from '../types';
 import { km, formatKmInSystem, getElevationUnit, UnitsSystem } from "places-shared/units";
 import { DateParser } from "places-shared/settings";
-import { parseNaiveTimestamp } from 'places-environment/core';
+import { parseNaiveTimestamp } from './TideTime';
 import { markdownTable } from 'markdown-table';
 
 // Rows cover high/low tides plus optional hourly and solar points.
@@ -122,11 +122,15 @@ export function buildTideMoonPhaseRows(tideData: TideData): string[][] {
 }
 
 // The distance appears when the station stands in for a requested location.
-export function tideStationTitle(station: TideStation, unitsSystem?: UnitsSystem): string {
-  const base = `${station.name} (${station.id})`;
+export function tideStationName(station: TideStation): string {
+  return `${station.name} (${station.id})`;
+}
 
-  if (unitsSystem && station.distance_km !== undefined) {
-    return `${base} · ${formatKmInSystem(km(station.distance_km), unitsSystem, 1)}`;
+export function tideStationTitle(station: TideStation, unitsSystem: UnitsSystem): string {
+  const base = tideStationName(station);
+
+  if (station.distance_km !== undefined) {
+    return `${base}, ${formatKmInSystem(km(station.distance_km), unitsSystem, 1)}`;
   }
 
   return base;

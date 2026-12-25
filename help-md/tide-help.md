@@ -3,11 +3,11 @@ id: tide-help
 title: Tide Help
 ---
 
-# Tide Help
+# Tide help
 
 Display NOAA tide predictions as tables or charts, with optional sunrise/sunset and moon phase context.
 
-## Available Code Blocks
+## Available code blocks
 
 | Code Block                      | Description                                      |
 | ------------------------------- | ------------------------------------------------ |
@@ -21,7 +21,7 @@ Display NOAA tide predictions as tables or charts, with optional sunrise/sunset 
 | `places-tide-chart-help`        | Show detailed chart help                         |
 | `places-vaultquery-tables-help` | Show VaultQuery table-provider help              |
 
-## Basic Usage
+## Basic usage
 
 Add a `Location` property to the note frontmatter, then use a tide code block:
 
@@ -38,22 +38,22 @@ endDate: +1
 
 ## Settings
 
-| Setting        | Description                                                                                                                 | Examples                                      |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| location       | `lat, lon` or `Name: lat, lon` used to find the nearest tide station                                                        | 39.355, -74.418                               |
-| station        | Station name                                                                                                                | Atlantic City                                 |
-| stationId      | NOAA station ID                                                                                                             | 8534720                                       |
-| datum          | Tidal datum                                                                                                                 | **MLLW**, NAVD88, STND                        |
-| units          | Unit system. Defaults to the global units setting                                                                           | metric, imperial                              |
-| startDate      | Start date                                                                                                                  | **today**, +3, 2025-08-15                     |
-| days           | Calendar days to display when `endDate` is omitted                                                                          | **2**, 7                                      |
-| endDate        | Inclusive end date, such as `+1`, `+1d`, or `2025-08-22`                                                                    | +1, +3d, 2025-08-22                           |
-| showStation    | Show tide station metadata                                                                                                  | **true**, false                               |
-| showMap        | Show a map of the requested coordinates and the answering station                                                           | true, **false**                               |
-| mapProvider    | Map provider for `showMap` (defaults to the global map provider)                                                            | any installed map provider                    |
-| showSolar      | Solar event rows in tables and cards (charts always shade twilight stages)                                                  | true, **false**                               |
-| showMoonPhases | Show moon phase context                                                                                                     | true, **false**                               |
-| cache          | How long cached data stays fresh: a duration, an expiration date (a bare date expires at the end of that day), or `forever` | **true**, false, forever, 30m, 7d, 2027-01-01 |
+| Setting        | Description                                                                                                                 | Examples               |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| location       | Search center for the nearest tide station                                                                                  | `41.408, -75.662`<br>`Scranton: 41.408, -75.662` |
+| station        | Station name                                                                                                                | Atlantic City          |
+| stationId      | Station identifier for tide predictions                                                                                     | 8534720                |
+| datum          | Reference level for tide heights                                                                                            | **MLLW** - mean lower low water<br>`NAVD88` - North American Vertical Datum of 1988<br>`STND` - local station datum |
+| units          | Measurement system                                                                                                          | `metric`, `imperial`<br>Omitted - use global units |
+| startDate      | Start date                                                                                                                  | **today**              |
+| days           | Calendar days to display when `endDate` is omitted                                                                          | **2**, 7               |
+| endDate        | Inclusive end date                                                                                                          | `+1`, `+1d`, or `2025-08-22` |
+| showStation    | Show tide station metadata                                                                                                  | **true**               |
+| showMap        | Show a map of the requested coordinates and the answering station                                                           | **false**              |
+| mapProvider    | Map provider for `showMap`                                                                                                  | `openfreemap`<br>Omitted - use the global map provider |
+| showSolar      | Solar event rows in tables and cards (charts always shade twilight stages)                                                  | **false**              |
+| showMoonPhases | Show moon phase context                                                                                                     | **false**              |
+| cache          | How long cached data stays fresh                                                                                            | **true** - use the default lifetime<br>`1h` - one hour<br>`2027-01-01` - expire at the end of that day<br>`forever` - never expire |
 
 Location can come from a query parameter:
 
@@ -65,13 +65,13 @@ queryParameters:
     default: 39.355, -74.418
 ~~~
 
-## Times and Stations
+## Times and stations
 
 - All times are station local time (LST/LDT), matching NOAA's published tide tables.
 - Headers show the station as `Name (station ID)` with its type: a **reference station** carries NOAA harmonic predictions; a **subordinate station** derives its predictions from a reference station via offsets - estimates, labeled "derived predictions". Subordinate charts draw a curve interpolated between the predicted highs and lows.
 - When the station is selected by `location:`, the header shows its distance from the requested coordinates.
 
-## Date Formats
+## Date formats
 
 - Relative keywords: `today`, `tomorrow`, `yesterday`, `this weekend`
 - Relative offsets: `+3`, `+3d`, `-2d`, `+1w`

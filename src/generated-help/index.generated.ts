@@ -40,5 +40,5 @@ export function getPage(id: PageId) {
 }
 
 export function getAllPageIds(): PageId[] {
-  return Object.keys(pages) as PageId[];
+  return [solar_chart_help.pageId, solar_help.pageId, solar_table_help.pageId, tide_cards_help.pageId, tide_chart_help.pageId, tide_help.pageId, tide_table_help.pageId, vaultquery_tables_help.pageId, weather_chart_help.pageId, weather_help.pageId, weather_table_help.pageId, weather_template_help.pageId];
 }

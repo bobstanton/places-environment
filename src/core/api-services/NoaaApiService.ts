@@ -1,19 +1,34 @@
-import { loggedRequestUrl as requestUrl, logger } from "places-shared/utils";
-import { DistanceCalculator } from "places-shared/geo";
+import { SYNCED_CACHE_KEYS } from '../services/EnvironmentHost';
+import { arrayOf, shape, optional, isText, isFiniteNumber, isOneOf, loggedRequestUrl as requestUrl, logger } from "places-shared/utils";
+import { DistanceCalculator, longitudeDelta, type Coordinate } from "places-shared/geo";
 import { trackApiUsage, type ApiUsageOrigin, type ApiUsageRecorder } from "places-shared/services";
 
 const NOAA_USAGE = { provider: 'noaa', service: 'tides' } as const;
 
 const APPLICATION_ID = 'Places-Obsidian';
 
-export type NoaaDatum = 'CRD' | 'IGLD' | 'LWD' | 'MHHW' | 'MHW' | 'MTL' | 'MSL' | 'MLW' | 'MLLW' | 'NAVD' | 'STND';
+const NOAA_DATUMS = ['CRD', 'IGLD', 'LWD', 'MHHW', 'MHW', 'MTL', 'MSL', 'MLW', 'MLLW', 'NAVD', 'STND'] as const;
+
+export type NoaaDatum = typeof NOAA_DATUMS[number];
+
+export function parseNoaaDatum(value: string): NoaaDatum {
+  const normalized = value.trim().toUpperCase();
+  const datum = normalized === 'NAVD88' ? 'NAVD' : normalized;
+
+  if (!isOneOf(NOAA_DATUMS, datum)) {
+    throw new Error(`Unknown tide datum: ${value}. Values include MLLW, MHHW, MHW, MTL, MSL, MLW, NAVD88, STND.`);
+  }
+
+  return datum;
+}
+
 export type NoaaUnits = 'metric' | 'english';
 export type NoaaTimeZone = 'gmt' | 'lst' | 'lst_ldt';
 export type NoaaPredictionInterval = 'h' | 'hilo' | '1' | '5' | '6' | '10' | '15' | '30' | '60';
 
 export interface TidePredictionOptions {
   datum?: NoaaDatum;
-  units?: NoaaUnits;
+  units: NoaaUnits;
   timeZone?: NoaaTimeZone;
   interval?: NoaaPredictionInterval;
   origin?: ApiUsageOrigin;
@@ -25,7 +40,7 @@ export interface CoopsStation {
   lat: number;
   lon: number;
   state: string;
-  type?: string;
+  type?: 'R' | 'S';
   tidal?: boolean;
   greatlakes?: boolean;
   forecast?: boolean;
@@ -37,29 +52,14 @@ export interface StationMetadata {
   name: string;
   lat: number;
   lng: number;  
-  state: string;
+  state?: string;
   type?: string;
   reference_id?: string;
   tidal?: boolean;
   greatlakes?: boolean;
-  shefcode?: string;
-  details?: { self: string };
-  sensors?: { self: string };
-  floodlevels?: { self: string };
   datums?: { self: string };
-  supersededdatums?: { self: string };
-  harmonicConstituents?: { self: string };
-  benchmarks?: { self: string };
-  tidePredOffsets?: { self: string };
-  currents?: object;
-  predictions?: object;
   forecast?: boolean;
-  outlook?: boolean;
-  HTpy?: object;
-  stormsurge?: boolean;
-  affiliations: string;
-  disclaimers?: object;
-  notices?: object;
+  affiliations?: string;
 }
 
 export interface TidePrediction {
@@ -78,8 +78,6 @@ export interface StationCatalogStore {
   get(key: string): { t: number; d: unknown } | null;
   set(key: string, data: unknown): Promise<void>;
 }
-
-const STATION_CATALOG_KEY = 'noaa-station-catalog';
 
 export class NoaaApiService {
   private readonly BASE = 'https://api.tidesandcurrents.noaa.gov/api/prod';
@@ -119,10 +117,10 @@ export class NoaaApiService {
   }
 
   private async loadStationCatalog(now: number, origin?: ApiUsageOrigin): Promise<StationMetadata[]> {
-    const persisted = this.catalogStore?.get(STATION_CATALOG_KEY) ?? null;
+    const persisted = this.catalogStore?.get(SYNCED_CACHE_KEYS.stations) ?? null;
 
-    if (persisted && Array.isArray(persisted.d) && (now - persisted.t) < this.STATION_CATALOG_PERSIST_TTL) {
-      this.stationCache = persisted.d as StationMetadata[];
+    if (persisted && validStations(persisted.d) && (now - persisted.t) < this.STATION_CATALOG_PERSIST_TTL) {
+      this.stationCache = persisted.d;
       this.stationCacheTime = now;
 
       return this.stationCache;
@@ -131,12 +129,12 @@ export class NoaaApiService {
     try {
       this.stationCache = await this.fetchStationCatalog(origin);
       this.stationCacheTime = now;
-      await this.catalogStore?.set(STATION_CATALOG_KEY, this.stationCache);
+      await this.catalogStore?.set(SYNCED_CACHE_KEYS.stations, this.stationCache);
 
       return this.stationCache;
     } catch (error) {
-      if (persisted && Array.isArray(persisted.d)) {
-        this.stationCache = persisted.d as StationMetadata[];
+      if (persisted && validStations(persisted.d)) {
+        this.stationCache = persisted.d;
         this.stationCacheTime = now;
 
         return this.stationCache;
@@ -154,7 +152,7 @@ export class NoaaApiService {
       throw new Error(`[NOAA] Failed to fetch stations: HTTP ${resp.status}`);
     }
 
-    const data = JSON.parse(resp.text) as NoaaErrorResponse & { stations?: StationMetadata[] };
+    const data = parseNoaaJson(resp.text, stationsResponse);
 
     this.parseApiError(data, 'stations');
 
@@ -170,37 +168,20 @@ export class NoaaApiService {
     }));
   }
 
-  async findStationsByBBox(minLon: number, minLat: number, maxLon: number, maxLat: number, origin?: ApiUsageOrigin): Promise<CoopsStation[]> {
-    const allStations = await this.getAllStations(origin);
-
-    const filteredStations = allStations
-      .filter((s: StationMetadata) => {
-        const lat = s.lat;
-        const lon = s.lng;  
-
-        return Number.isFinite(lat) && Number.isFinite(lon) &&
-          lat >= minLat && lat <= maxLat &&
-          lon >= minLon && lon <= maxLon;
-      })
-      .map((s: StationMetadata) => this.stationMetadataToCoopsStation(s));
-
-    return filteredStations;
-  }
-
-  async findNearestTideStation(lon: number, lat: number, origin?: ApiUsageOrigin): Promise<CoopsStation | undefined> {
-    const [nearest] = await this.findNearbyTideStations(lon, lat, 1, origin);
+  async findNearestTideStation(location: Coordinate, origin?: ApiUsageOrigin): Promise<CoopsStation | undefined> {
+    const [nearest] = await this.findNearbyTideStations(location, 1, origin);
 
     return nearest;
   }
 
-  async findNearbyTideStations(lon: number, lat: number, maxResults: number = 10, origin?: ApiUsageOrigin): Promise<CoopsStation[]> {
+  async findNearbyTideStations({ latitude: lat, longitude: lon }: Coordinate, maxResults: number, origin?: ApiUsageOrigin): Promise<CoopsStation[]> {
     const maxDelta = 0.9;
     const stations = await this.getAllStations(origin);
 
     return stations
       .filter(station => Number.isFinite(station.lat) && Number.isFinite(station.lng)
         && Math.abs(station.lat - lat) <= maxDelta
-        && Math.abs(station.lng - lon) <= maxDelta)
+        && Math.abs(longitudeDelta(lon, station.lng)) <= maxDelta)
       .map(station => {
         const converted = this.stationMetadataToCoopsStation(station);
 
@@ -251,10 +232,10 @@ export class NoaaApiService {
     return station ? this.stationMetadataToCoopsStation(station) : undefined;
   }
 
-  async getTidePredictions(stationId: string, start: string, end: string, options: TidePredictionOptions = {}): Promise<TidePrediction[]> {
+  async getTidePredictions(stationId: string, start: string, end: string, options: TidePredictionOptions): Promise<TidePrediction[]> {
     const {
       datum = 'MLLW',
-      units = 'english',
+      units,
       timeZone = 'lst_ldt',
       interval = 'hilo'
     } = options;
@@ -279,7 +260,7 @@ export class NoaaApiService {
       throw new Error(`[NOAA] Failed to fetch tide predictions: HTTP ${resp.status}`);
     }
 
-    const data = JSON.parse(resp.text) as NoaaErrorResponse & { predictions?: TidePrediction[] };
+    const data = parseNoaaJson(resp.text, predictionsResponse);
 
     this.parseApiError(data, 'predictions');
 
@@ -292,7 +273,7 @@ export class NoaaApiService {
       const resp = await trackApiUsage(this.usage, { ...NOAA_USAGE, origin }, () => requestUrl({ url: directUrl }));
 
       if (resp.status === 200 && resp.text) {
-        const data = JSON.parse(resp.text) as NoaaErrorResponse & { stations?: StationMetadata[] };
+        const data = parseNoaaJson(resp.text, stationsResponse);
 
         this.parseApiError(data, 'station metadata');
 
@@ -301,12 +282,10 @@ export class NoaaApiService {
         }
       }
     } catch {
-      logger.scope('Tides').debug('Station metadata unavailable; falling back to the station list', { stationId });
+      logger.scope('Tides').debug('Station metadata unavailable', { stationId });
     }
 
-    const allStations = await this.getAllStations(origin);
-
-    return allStations.find((s: StationMetadata) => s.id === stationId) || null;
+    return null;
   }
 
   async getSupportedDatums(stationId: string, origin?: ApiUsageOrigin): Promise<string[]> {
@@ -328,7 +307,7 @@ export class NoaaApiService {
       throw new Error(`[NOAA] Failed to fetch datums for station ${stationId}: HTTP ${resp.status}`);
     }
 
-    const datumsData = JSON.parse(resp.text) as NoaaErrorResponse & { datums?: Array<{ name?: string }> };
+    const datumsData = parseNoaaJson(resp.text, datumsResponse);
 
     this.parseApiError(datumsData, 'datums');
 
@@ -341,19 +320,6 @@ export class NoaaApiService {
       .filter((name): name is string => Boolean(name));
   }
 
-  getStationCapabilities(station: CoopsStation | StationMetadata): { predictions: boolean; hourly: boolean } {
-    const isCoopsStation = 'type' in station;
-
-    return {
-      predictions: station.tidal !== false && (
-        isCoopsStation
-          ? (station.type === 'waterlevels' || station.type === 'R' || station.type === 'S' || !station.type)
-          : station.tidal === true
-      ),
-      hourly: true  
-    };
-  }
-
   private stationMetadataToCoopsStation(station: StationMetadata): CoopsStation {
     const stationType = station.type === 'R' || station.type === 'S' ? station.type : undefined;
 
@@ -362,7 +328,7 @@ export class NoaaApiService {
       name: station.name,
       lat: station.lat,
       lon: station.lng,
-      state: station.state,
+      state: station.state ?? '',
       type: stationType,
       tidal: station.tidal,
       greatlakes: station.greatlakes,
@@ -370,10 +336,27 @@ export class NoaaApiService {
       affiliations: station.affiliations,
     };
   }
+}
 
-  clearCache(): void {
-    this.stationCache = null;
-    this.stationCacheTime = 0;
-    this.stationCatalogPromise = null;
-  }
+const flag = optional((v): v is boolean => typeof v === 'boolean');
+const text = optional(isText);
+const validStations = arrayOf(shape({
+  id: isText, name: isText, lat: isFiniteNumber, lng: isFiniteNumber,
+  state: text, type: text, reference_id: text, affiliations: text,
+  tidal: flag, greatlakes: flag, forecast: flag, datums: optional(shape({ self: isText })),
+}));
+const error = optional(shape({ message: isText }));
+const stationsResponse = shape({ error, stations: optional(validStations) });
+const predictionsResponse = shape({
+  error, predictions: optional(arrayOf(shape({
+    t: isText, v: isText, type: optional((v): v is 'H' | 'L' => v === 'H' || v === 'L'),
+  }))),
+});
+const datumsResponse = shape({ error, datums: optional(arrayOf(shape({ name: text }))) });
+
+function parseNoaaJson<T>(text: string, valid: (v: unknown) => v is T): T {
+  const value: unknown = JSON.parse(text);
+
+  if (!valid(value)) throw new Error('[NOAA] Invalid response format.');
+  return value;
 }

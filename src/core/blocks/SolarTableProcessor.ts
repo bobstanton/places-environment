@@ -1,35 +1,36 @@
+import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
-import { SolarApiService } from 'places-environment/core';
-import type { SolarEvent } from 'places-environment/core';
+import { SolarApiService } from '../api-services/SolarApiService';
+import type { SolarEvent } from '../types';
 import { NamedCoordinate } from "places-shared/geo";
-import { CACHE_DEFAULT, CodeBlockReader, parseBoolean, parseCacheSetting, DateParser, type CachePolicy } from "places-shared/settings";
-import { getErrorMessage, formatDisplayCoordinate } from "places-shared/utils";
+import { CACHE_DEFAULT, parseBoolean, parseCacheSetting, DateParser, type CachePolicy } from "places-shared/settings";
+import { formatDisplayCoordinate } from "places-shared/utils";
 import { copyToClipboard } from "places-shared/utils";
-import { createFloatingCopyButton, createFloatingRefreshButton } from "places-shared/ui";
+import { createFloatingCopyButton } from "places-shared/ui";
 import { markdownTable } from 'markdown-table';
 import { BaseEnvironmentProcessor } from './BaseEnvironmentProcessor';
 import type { EnvironmentPluginHost } from './EnvironmentPluginHost';
 import { renderSettingsTraceIfRequested } from './SettingsDebugTrace';
 import { parseWallClockTime } from '../utilities/DateTimeUtilities';
-import { azimuthToCompass, getSunPosition, type SunPosition } from 'places-environment/core';
+import { azimuthToCompass, getSunPosition, type SunPosition } from '../services/SolarPositionService';
 
 export interface SolarCodeBlockSettings {
-  location?: NamedCoordinate;
-  startDate?: Date;
-  endDate?: Date;
+  location: NamedCoordinate;
+  startDate: Date;
+  endDate: Date;
   timezone?: string;
-  showTwilight?: boolean;
-  showDayLength?: boolean;
-  showSolarNoon?: boolean;
+  showTwilight: boolean;
+  showDayLength: boolean;
+  showSolarNoon: boolean;
   // Compass direction of the sunrise and sunset on the horizon.
-  showAzimuth?: boolean;
+  showAzimuth: boolean;
   // Peak sun altitude at solar noon.
-  showAltitude?: boolean;
+  showAltitude: boolean;
   cachePolicy: CachePolicy;
 }
 
-const SolarCodeBlockDefaultSettings: SolarCodeBlockSettings = {
+const SolarCodeBlockDefaultSettings: Omit<SolarCodeBlockSettings, 'location' | 'startDate' | 'endDate'> = {
   showTwilight: true,
   showDayLength: true,
   showSolarNoon: false,
@@ -46,10 +47,8 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
     this.solarService = solarService;
   }
 
-  async processCodeBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
+  async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
     await this.renderCodeBlock(source, el, ctx, {
-      loadingClass: 'solar-table-loading',
-      loadingText: 'Loading solar data...',
       errorMessage: 'Failed to render solar table',
       refreshLabel: 'Refresh solar table',
       render: async () => {
@@ -64,25 +63,21 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
     });
   }
 
-  private parseCodeBlockSettings(source: string, ctx: MarkdownPostProcessorContext): SolarCodeBlockSettings {
-    const block = new CodeBlockReader(source, { colonTextKeys: ['coordinates', 'location'] });
-    const settings: SolarCodeBlockSettings = { ...SolarCodeBlockDefaultSettings };
-
-    settings.showTwilight = parseBoolean(block.raw('showTwilight'), SolarCodeBlockDefaultSettings.showTwilight!);
-    settings.showDayLength = parseBoolean(block.raw('showDayLength'), SolarCodeBlockDefaultSettings.showDayLength!);
-    settings.showSolarNoon = parseBoolean(block.raw('showSolarNoon'), SolarCodeBlockDefaultSettings.showSolarNoon!);
-    settings.showAzimuth = parseBoolean(block.raw('showAzimuth'), SolarCodeBlockDefaultSettings.showAzimuth!);
-    settings.showAltitude = parseBoolean(block.raw('showAltitude'), SolarCodeBlockDefaultSettings.showAltitude!);
-
+  private parseCodeBlockSettings(source: ExtensionBlockInput, ctx: MarkdownPostProcessorContext): SolarCodeBlockSettings {
+    const block = source.settings;
     const [startDate, endDate] = DateParser.parseDateRange({
       startDate: block.text('startDate') ?? 'today',
       endDate: block.text('endDate') ?? '+1w'
     });
 
-    settings.startDate = startDate;
-    settings.endDate = endDate;
+    const settings: SolarCodeBlockSettings = { ...SolarCodeBlockDefaultSettings, startDate, endDate, location: this.getLocation(block, ctx) };
 
-    settings.location = this.getLocation(block, ctx);
+    settings.showTwilight = parseBoolean(block.raw('showTwilight'), SolarCodeBlockDefaultSettings.showTwilight);
+    settings.showDayLength = parseBoolean(block.raw('showDayLength'), SolarCodeBlockDefaultSettings.showDayLength);
+    settings.showSolarNoon = parseBoolean(block.raw('showSolarNoon'), SolarCodeBlockDefaultSettings.showSolarNoon);
+    settings.showAzimuth = parseBoolean(block.raw('showAzimuth'), SolarCodeBlockDefaultSettings.showAzimuth);
+    settings.showAltitude = parseBoolean(block.raw('showAltitude'), SolarCodeBlockDefaultSettings.showAltitude);
+
     settings.timezone = block.text('timezone')?.trim() || undefined;
     settings.cachePolicy = parseCacheSetting(block.text('cache'), SolarCodeBlockDefaultSettings.cachePolicy);
 
@@ -91,9 +86,9 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
 
   private async getSolarData(settings: SolarCodeBlockSettings, ctx: MarkdownPostProcessorContext): Promise<SolarEvent[]> {
     return this.solarService.getSolarEvents(
-      settings.location!,
-      settings.startDate!,
-      settings.endDate!,
+      settings.location,
+      settings.startDate,
+      settings.endDate,
       {
         timezone: settings.timezone,
         origin: { sourcePath: ctx.sourcePath, blockType: 'places-solar-table' },
@@ -150,18 +145,15 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
     return String(duration);
   }
 
-  private renderSolarTable(el: HTMLElement, solarData: SolarEvent[], settings: SolarCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: string): void {
-    _placesDom.emptyElement(el);
-    _placesDom.removeClass(el, 'tide-loading');
+  private renderSolarTable(el: HTMLElement, solarData: SolarEvent[], settings: SolarCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
+    this.clearOutput(el);
 
     const container = _placesDom.createDiv(el, 'solar-table-container');
 
-    if (settings.location) {
-      const locationDiv = _placesDom.createDiv(container, 'solar-location-info');
-      const heading = _placesDom.createElement(locationDiv, 'h4');
+    const locationDiv = _placesDom.createDiv(container, 'solar-location-info');
+    const heading = _placesDom.createElement(locationDiv, 'h4');
 
-      _placesDom.setText(heading, `Solar Times for ${settings.location.name ?? formatDisplayCoordinate(settings.location, 4)}`);
-    }
+    _placesDom.setText(heading, `Solar Times for ${settings.location.name ?? formatDisplayCoordinate(settings.location, 4)}`);
 
     const headers = ['Date', 'Sunrise', 'Sunset'];
 
@@ -237,7 +229,7 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
       }
     }
 
-    this.createFloatingButtonContainer(container, tableData, ctx, source);
+    this.createFloatingButtonContainer(el, container, tableData, ctx, source);
   }
 
   // Where on the horizon an event happens, as `62° ENE`. Bearings are clockwise
@@ -252,7 +244,7 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
   }
 
   private sunPositionAt(timestamp: string | undefined, settings: SolarCodeBlockSettings): SunPosition | undefined {
-    if (!timestamp || !settings.location) return undefined;
+    if (!timestamp) return undefined;
     const date = new Date(timestamp);
 
     if (Number.isNaN(date.getTime())) return undefined;
@@ -277,7 +269,7 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
     scrollEl.addEventListener('touchmove', stopPropagation, { passive: true });
   }
 
-  private createFloatingButtonContainer(container: HTMLElement, tableData: string[][], ctx: MarkdownPostProcessorContext, source: string): void {
+  private createFloatingButtonContainer(el: HTMLElement, container: HTMLElement, tableData: string[][], ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
     const buttonContainer = _placesDom.createDiv(container, 'places-floating-buttons');
 
     createFloatingCopyButton({
@@ -285,29 +277,14 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
       onCopy: () => this.copyMarkdownTable(tableData),
     });
 
-    createFloatingRefreshButton({
-      buttonContainer,
-      registerActions: container => this.plugin.registerActions?.(container, ctx),
-      ariaLabel: 'Refresh solar table',
+    this.addFloatingRefreshButton(el, {
+      buttonContainer, ctx, source,
+      label: 'Refresh solar table',
       onRefresh: async () => {
         const refreshSettings = this.parseCodeBlockSettings(source, ctx);
         const refreshedSolarData = await this.getSolarData(refreshSettings, ctx);
 
-        this.renderSolarTable(container.parentElement ?? container, refreshedSolarData, refreshSettings, ctx, source);
-      },
-      onError: (error) => {
-        this.renderError(container, {
-          message: getErrorMessage(error),
-          ctx,
-          source,
-          onRefresh: async () => {
-            const refreshSettings = this.parseCodeBlockSettings(source, ctx);
-              const refreshedSolarData = await this.getSolarData(refreshSettings, ctx);
-
-            this.renderSolarTable(container.parentElement ?? container, refreshedSolarData, refreshSettings, ctx, source);
-          },
-          refreshLabel: 'Refresh solar table'
-        });
+        this.renderSolarTable(el, refreshedSolarData, refreshSettings, ctx, source);
       }
     });
   }

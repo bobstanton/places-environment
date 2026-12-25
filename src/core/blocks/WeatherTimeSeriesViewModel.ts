@@ -1,6 +1,7 @@
-import type { WeatherCodeBlockSettings, WeatherData } from 'places-environment/core';
-import type { WeatherResponse } from 'places-environment/core';
+import type { WeatherCodeBlockSettings, WeatherData } from '../weather/WeatherDataService';
+import type { WeatherResponse } from '../weather/OpenMeteoApiService';
 import { getDateStringInTimezone, getHourInTimezone } from '../utilities/DateTimeUtilities';
+import { seriesDate, seriesNumber } from '../weather/WeatherSeries';
 
 export type TimeResolution = 'minutely15' | 'hourly';
 
@@ -16,15 +17,10 @@ interface TimeSlotData {
   isNow: boolean;
 }
 
-interface DayData {
+interface DayData extends DailySummary {
   date: Date;
   dateStr: string;
   isToday: boolean;
-  sunrise: Date | null;
-  sunset: Date | null;
-  tempMax: number | null;
-  tempMin: number | null;
-  precipSum: number | null;
   slots: TimeSlotData[];
 }
 
@@ -66,15 +62,11 @@ export function findNowIndex(times: Date[]): number {
 }
 
 function getNumericValue(source: TimeSeriesData | DailyDataSource | undefined, key: string, index: number): number | null {
-  const values = source?.[key] as (number | null)[] | undefined;
-
-  return values?.[index] ?? null;
+  return seriesNumber(source, key, index);
 }
 
 function getDateValue(source: DailyDataSource | undefined, key: string, index: number): Date | null {
-  const values = source?.[key] as (Date | null)[] | undefined;
-
-  return values?.[index] ?? null;
+  return seriesDate(source, key, index);
 }
 
 function getPrecipAmount(source: TimeSeriesData | DailyDataSource | undefined, index: number, precipitationKey = 'precipitation', snowfallKey = 'snowfall'): number | null {

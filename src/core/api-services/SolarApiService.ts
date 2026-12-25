@@ -1,8 +1,9 @@
-import { loggedRequestUrl as requestUrl } from "places-shared/utils";
+import { SYNCED_CACHE_KEYS } from '../services/EnvironmentHost';
+import { isRecord, loggedRequestUrl as requestUrl } from "places-shared/utils";
 import { Coordinate } from "places-shared/geo";
 import { CACHE_DEFAULT, cachePolicyRetention, isCacheEntryStale, type CachePolicy } from "places-shared/settings";
 import { DateParser, conditionalProps } from "places-shared/settings";
-import { logger } from "places-shared/utils";
+import { formatCoordinate, logger, sleep } from "places-shared/utils";
 import { trackApiUsage, type ApiUsageOrigin, type ApiUsageRecorder } from "places-shared/services";
 
 const SOLAR_USAGE = { provider: 'sunrise-sunset', service: 'solar' } as const;
@@ -30,9 +31,8 @@ interface SolarApiResponse {
   tzid: string;
 }
 
-interface SolarApiErrorResponse {
-  error?: string;
-  message?: string;
+function isSolarDay(value: unknown): value is SolarApiResponse {
+  return isRecord(value) && typeof value.date === 'string';
 }
 
 export interface SolarEventStore {
@@ -40,7 +40,6 @@ export interface SolarEventStore {
   set(key: string, data: unknown, retention?: 'forever'): Promise<void>;
 }
 
-const SOLAR_STORE_KEY = 'solar-events';
 const SOLAR_STORE_MAX_ENTRIES = 1000;
 const SOLAR_DEFAULT_MAX_AGE_MS = Infinity;
 
@@ -49,44 +48,70 @@ interface CachedSolarEvent {
   readonly cachedAt: number;
 }
 
-type PersistedSolarEntry = [string, SolarEvent, number] | [string, SolarEvent];
+type PersistedSolarEntry = [string, SolarEvent, number];
+
+function isPersistedSolarEntry(value: unknown): value is PersistedSolarEntry {
+  if (!Array.isArray(value) || typeof value[0] !== 'string' || !Number.isFinite(value[2])) return false;
+  const event: unknown = value[1];
+
+  return isRecord(event) && Number.isFinite(event.day_length)
+    && ['date', 'sunrise', 'sunset', 'solar_noon', 'civil_twilight_begin', 'civil_twilight_end',
+      'nautical_twilight_begin', 'nautical_twilight_end', 'astronomical_twilight_begin',
+      'astronomical_twilight_end'].every(field => typeof event[field] === 'string');
+}
 
 export class SolarApiService {
   private static readonly BASE_URL = 'https://api.sunrise-sunset.org/v2';
 
-  private cache: Map<string, CachedSolarEvent> = new Map();
-  private persistedLoaded = false;
+  private readonly pendingDays = new Map<string, CachedSolarEvent>();
+  private readonly persistedDays = new Map<string, CachedSolarEvent>();
+  private loadedPayload: unknown;
   private readonly inFlight = new Map<string, Promise<SolarEvent>>();
   private persistScheduled: Promise<void> | null = null;
 
   constructor(private store?: SolarEventStore, private usage?: ApiUsageRecorder) {}
 
   private loadPersisted(): void {
-    if (this.persistedLoaded || !this.store) return;
-    this.persistedLoaded = true;
-    const entry = this.store.get(SOLAR_STORE_KEY);
+    const payload = this.store?.get(SYNCED_CACHE_KEYS.solar)?.d;
 
-    if (!entry || !Array.isArray(entry.d)) return;
+    if (payload === this.loadedPayload) return;
+    this.loadedPayload = payload;
+    this.persistedDays.clear();
+    if (!Array.isArray(payload)) return;
 
-    for (const persisted of entry.d as PersistedSolarEntry[]) {
-      const [key, event] = persisted;
-      const cachedAt = persisted.length === 3 ? persisted[2] : entry.t;
+    for (const entry of payload) {
+      if (!isPersistedSolarEntry(entry)) continue;
+      const [key, event, cachedAt] = entry;
 
-      if (!this.cache.has(key)) this.cache.set(key, { event, cachedAt });
+      this.persistedDays.set(key, { event, cachedAt });
     }
   }
 
   private async persist(retention: 'forever' | undefined): Promise<void> {
-    if (!this.store) return;
-    const entries: PersistedSolarEntry[] = Array.from(this.cache.entries(), ([key, cached]) => [key, cached.event, cached.cachedAt]);
+    if (!this.store || !this.pendingDays.size) return;
+    this.loadPersisted();
+    const days = new Map(this.persistedDays);
+    const pending = new Map(this.pendingDays);
 
-    await this.store.set(SOLAR_STORE_KEY, entries.slice(Math.max(0, entries.length - SOLAR_STORE_MAX_ENTRIES)), retention);
+    for (const [key, value] of pending) {
+      const previous = days.get(key);
+
+      if (previous && previous.cachedAt > value.cachedAt) continue;
+      days.delete(key);
+      days.set(key, value);
+    }
+    const entries: PersistedSolarEntry[] = Array.from(days, ([key, cached]) => [key, cached.event, cached.cachedAt]);
+
+    await this.store.set(SYNCED_CACHE_KEYS.solar, entries.slice(-SOLAR_STORE_MAX_ENTRIES), retention);
+    for (const [key, value] of pending) {
+      if (this.pendingDays.get(key) === value) this.pendingDays.delete(key);
+    }
   }
 
   private schedulePersist(retention: 'forever' | undefined): Promise<void> {
-    if (!this.store) return Promise.resolve();
+    if (!this.store || !this.pendingDays.size) return Promise.resolve();
     if (this.persistScheduled !== null) return this.persistScheduled;
-    const scheduled = new Promise<void>(resolve => globalThis.setTimeout(resolve, 50))
+    const scheduled = sleep(50)
       .then(() => this.persist(retention))
       .finally(() => {
         if (this.persistScheduled === scheduled) this.persistScheduled = null;
@@ -98,22 +123,18 @@ export class SolarApiService {
   }
 
   private getCacheKey(location: Coordinate, date: string, timezone?: string): string {
-    return `${location.latitude.toFixed(4)},${location.longitude.toFixed(4)},${date},${timezone || 'local'}`;
+    return `${formatCoordinate(location.latitude, location.longitude, 4)},${date},${timezone || 'local'}`;
   }
 
   private parseApiError(response: unknown, status: number, context: string): Error {
-    const errorResponse = response as SolarApiErrorResponse | undefined;
-    const message = errorResponse?.message || errorResponse?.error || `HTTP error: ${status}`;
+    const text = (key: string) => isRecord(response) && typeof response[key] === 'string' ? response[key] : '';
+    const message = text('message') || text('error') || `HTTP error: ${status}`;
 
     return new Error(`[Solar API ${context}] ${message}`);
   }
 
   private nonNullTimestamp(value: string | null | undefined): string {
     return typeof value === 'string' ? value : '';
-  }
-
-  async getSolarEvent(location: Coordinate, date: Date, options: SolarRequestOptions = {}): Promise<SolarEvent> {
-    return this.requestDays(location, [DateParser.formatDateISO(date)], options)[0];
   }
 
   private requestDays(location: Coordinate, dates: string[], options: SolarRequestOptions): Promise<SolarEvent>[] {
@@ -126,7 +147,7 @@ export class SolarApiService {
 
       for (const date of dates.slice(offset, offset + 366)) {
         const key = this.getCacheKey(location, date, options.timezone);
-        const cached = policy.enabled ? this.cache.get(key) : undefined;
+        const cached = policy.enabled ? this.pendingDays.get(key) ?? this.persistedDays.get(key) : undefined;
 
         if (cached && !isCacheEntryStale(policy, cached.cachedAt, SOLAR_DEFAULT_MAX_AGE_MS)) {
           requests.set(date, Promise.resolve(cached.event));
@@ -146,7 +167,7 @@ export class SolarApiService {
           const event = events.get(date);
 
           if (!event) throw new Error(`Solar API returned no event for ${date}`);
-          if (policy.enabled) this.cache.set(key, { event, cachedAt: Date.now() });
+          if (policy.enabled) this.pendingDays.set(key, { event, cachedAt: Date.now() });
 
           return event;
         }).finally(() => {
@@ -173,13 +194,13 @@ export class SolarApiService {
     const response = await trackApiUsage(this.usage, { ...SOLAR_USAGE, ...(options.origin ? { origin: options.origin } : {}) }, () => requestUrl({ url, throw: false }));
 
     if (response.status >= 400) {
-      throw this.parseApiError(response.json, response.status, `${first}–${last}`);
+      throw this.parseApiError(response.json, response.status, `${first}-${last}`);
     }
 
-    const data = response.json as SolarApiResponse | { days?: SolarApiResponse[] } | null;
-    const days = single ? [data as SolarApiResponse] : (data as { days?: SolarApiResponse[] } | null)?.days;
+    const data: unknown = response.json;
+    const days: unknown = single ? [data] : isRecord(data) ? data.days : undefined;
 
-    if (!Array.isArray(days) || days.some(day => !day || typeof day.date !== 'string')) {
+    if (!Array.isArray(days) || !days.every(isSolarDay)) {
       throw new Error('Solar API returned an invalid response');
     }
 
@@ -225,9 +246,5 @@ export class SolarApiService {
     if (policy.enabled) await this.schedulePersist(cachePolicyRetention(policy));
 
     return results.sort((a, b) => a.date.localeCompare(b.date));
-  }
-
-  clearCache(): void {
-    this.cache.clear();
   }
 }

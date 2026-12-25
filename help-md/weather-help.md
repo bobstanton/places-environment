@@ -3,13 +3,13 @@ id: weather-help
 title: Weather Help
 ---
 
-# Weather Help
+# Weather help
 
 ## Overview
 
 Weather blocks use the [Open-Meteo API](https://open-meteo.com).
 
-## Available Code Blocks
+## Available code blocks
 
 | Code Block                      | Description                                                      |
 | ------------------------------- | ---------------------------------------------------------------- |
@@ -24,7 +24,7 @@ Weather blocks use the [Open-Meteo API](https://open-meteo.com).
 | `places-weather-template-help`  | Show detailed help for template blocks                           |
 | `places-vaultquery-tables-help` | Show VaultQuery table-provider help                              |
 
-## Basic Usage
+## Basic usage
 
 Add a Location property to the note frontmatter, then use a weather code block:
 
@@ -37,11 +37,11 @@ Location: "Scranton: 41.408, -75.662"
 ~~~places-weather
 ~~~
 
-## places-weather Modes
+## places-weather modes
 
 The `places-weather` block supports four display modes:
 
-### Current Mode (default)
+### Current mode (default)
 
 Compact current conditions.
 
@@ -52,7 +52,7 @@ coordinates: 41.408, -75.662
 mode: current
 ~~~
 
-### Minutely15 Mode
+### Minutely15 mode
 
 Day rows, 15-minute cards.
 
@@ -64,7 +64,7 @@ days: 1
 
 Minutely15 mode requires minutely_15 data, which only exists for Central Europe and North America; other regions get an error message.
 
-### Hourly Mode
+### Hourly mode
 
 Day-by-day rows with horizontal scrolling hour cards. When 15-minute data is available and there's weather variation within an hour, a **trend indicator** appears showing the upcoming weather change.
 
@@ -76,7 +76,7 @@ startTime: 6am
 endTime: 10pm
 ~~~
 
-### Daily Mode
+### Daily mode
 
 Forecast cards grid:
 
@@ -88,22 +88,22 @@ days: 7
 
 ## Settings
 
-| Setting           | Description                                                                                                                                                                            | Examples                                      |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| coordinates       | `lat, lon` or `Name: lat, lon`; separate multiple locations with semicolons                                                                                                            | 41.408, -75.662                               |
-| location          | Alternative to coordinates using the same named-coordinate format                                                                                                                      | 41.408, -75.662                               |
-| mode              | Display mode                                                                                                                                                                           | **current**, minutely15, hourly, daily        |
-| days              | Calendar days to display (default: 1 for minutely15, 7 for hourly/daily)                                                                                                               | 2, 7                                          |
-| startDate         | First day to fetch. Defaults to today                                                                                                                                                  | **today**, tomorrow, 2024-01-01               |
-| endDate           | Last day to fetch, inclusive                                                                                                                                                           | **+6**, +6d, 2024-01-07                       |
-| units             | Unit system. Defaults to the global units setting                                                                                                                                      | metric, imperial                              |
-| cache             | How long cached data stays fresh: a duration, an expiration date (a bare date expires at the end of that day), or `forever`                                                            | **true**, false, forever, 30m, 7d, 2027-01-01 |
-| startTime         | Filter data from this hour (0-23, or `6am`, `14:00`)                                                                                                                                   | 6am, 14:00                                    |
-| endTime           | Filter data until this hour (0-23, or `6pm`, `18:00`)                                                                                                                                  | 6pm, 18:00                                    |
-| cellSelection     | Grid cell preference                                                                                                                                                                   | **land**, sea, nearest                        |
-| showSunriseSunset | Show sunrise and sunset times in minutely15, hourly, and daily modes                                                                                                                   | true, **false**                               |
-| minutely15        | 15-minute resolution variables (more accurate current conditions)                                                                                                                      |                                               |
-| queryParameters   | UI controls that adjust the block without editing it; `queryParametersPosition`, `queryParametersLayout`, and `queryParametersCollapsed` place them. See `places-queryparameters-help` | `- name: forecastPoint`                       |
+| Setting           | Description                                                                                                                                                                            | Examples                                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| coordinates       | Locations separated by semicolons                                                                                                                                                      | `41.408, -75.662`<br>`Scranton: 41.408, -75.662`                                                          |
+| location          | Alternative to coordinates using the same named-coordinate format                                                                                                                      | 41.408, -75.662                                                                                           |
+| mode              | Time interval for weather observations                                                                                                                                                 | **current** - present conditions<br>`minutely15` - every 15 minutes<br>`hourly` - one forecast per hour<br>`daily` - one summary per day |
+| days              | Calendar days to display                                                                                                                                                               | 2, 7<br>Omitted - 1 for minutely15, 7 for hourly and daily                                                |
+| startDate         | First day to fetch                                                                                                                                                                     | **today**                                                                                                 |
+| endDate           | Last day to fetch, inclusive                                                                                                                                                           | **+6**                                                                                                    |
+| units             | Measurement system                                                                                                                                                                     | `metric`, `imperial`<br>Omitted - use global units                                                        |
+| cache             | How long cached data stays fresh                                                                                                                                                       | **true** - use the default lifetime<br>`1h` - one hour<br>`2027-01-01` - expire at the end of that day<br>`forever` - never expire |
+| startTime         | Filter data from this hour (0-23)                                                                                                                                                      | `6am`, `14:00`                                                                                            |
+| endTime           | Filter data until this hour (0-23)                                                                                                                                                     | `6pm`, `18:00`                                                                                            |
+| cellSelection     | Grid cell preference near the coast                                                                                                                                                    | **land** - prefer land<br>`sea` - prefer water<br>`nearest` - use the closest cell regardless of surface  |
+| showSunriseSunset | Show sunrise and sunset times in minutely15, hourly, and daily modes                                                                                                                   | **false**                                                                                                 |
+| minutely15        | 15-minute resolution variables (more accurate current conditions)                                                                                                                      |                                                                                                           |
+| queryParameters   | UI controls that adjust the block without editing it; `queryParametersPosition`, `queryParametersLayout`, and `queryParametersCollapsed` place them. See `places-queryparameters-help` | `queryParameters:`<br>`  - name: forecastPoint`<br>`    type: location`<br>`    default: 41.408, -75.662` |
 
 `coordinates` and `location` accept query-parameter references like every other extension setting:
 
@@ -116,9 +116,9 @@ queryParameters:
     default: 41.408, -75.662
 ~~~
 
-## Additional Settings
+## Additional settings
 
-### Sunrise and Sunset
+### Sunrise and sunset
 
 `showSunriseSunset` defaults to `false`. It controls the sunrise and sunset times in hourly and minutely15 day headers and daily cards, including seasonal estimates:
 
@@ -130,11 +130,11 @@ showSunriseSunset: false
 
 Set it to `true` to display those times. It does not hide weather condition icons or change separate solar blocks.
 
-### Mobile Controls
+### Mobile controls
 
 On mobile and other touch devices, the action buttons stay visible in a row above the weather content. This leaves the dates, sunrise/sunset times, and forecast summaries clear. Desktop controls appear on hover or keyboard focus.
 
-### Cell Selection
+### Cell selection
 
 For coastal locations, `cellSelection` controls which grid cell is used:
 
@@ -147,7 +147,7 @@ coordinates: 41.408, -75.662
 cellSelection: land
 ~~~
 
-### 15-Minute Data
+### 15-minute data
 
 For more accurate current conditions, use `minutely15:` to request 15-minute resolution data. Available in Central Europe and North America.
 
@@ -156,7 +156,7 @@ coordinates: 41.408, -75.662
 minutely15: temperature_2m, precipitation
 ~~~
 
-## Available Variables
+## Available variables
 
 Common variables:
 
@@ -174,13 +174,13 @@ For a complete list of variables, see the [Open-Meteo API Documentation](https:/
 
 Use `places-weather-vaultquery` to make weather data queryable from VaultQuery instead of rendering it in the note. See `places-vaultquery-tables-help` for examples and table names.
 
-## Date Formats
+## Date formats
 
 - **Absolute:** `2025-08-15`, `08/15/2025`, `20250815`
 - **Relative:** `today`, `tomorrow`, `yesterday`, `this weekend`
 - **Offsets:** `+3d`, `+1w`, `-2d`, `+1m`
 
-## Time Formats (for startTime/endTime)
+## Time formats (for startTime/endTime)
 
 - **24-hour:** `0`, `6`, `14`, `23`
 - **With minutes:** `6:00`, `14:30`

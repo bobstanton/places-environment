@@ -3,17 +3,17 @@ id: weather-table-help
 title: Weather Table Help
 ---
 
-# Weather Table Help
+# Weather table help
 
 Display weather data in a configurable table format. Supports both hourly and daily data with customizable columns.
 
-## Basic Usage
+## Basic usage
 
 ~~~places-weather-table
 coordinates: 41.408, -75.662
 ~~~
 
-## Hourly Table
+## Hourly table
 
 ~~~places-weather-table
 coordinates: 41.408, -75.662
@@ -22,7 +22,7 @@ columns: time, weather, temp, feels_like, precip_prob, precip_amt, wind, humidit
 days: 2
 ~~~
 
-## Daily Table
+## Daily table
 
 ~~~places-weather-table
 coordinates: 41.408, -75.662
@@ -33,23 +33,23 @@ days: 7
 
 ## Settings
 
-| Setting         | Description                                                                                                                                                                            | Examples                                      |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| coordinates     | `lat, lon` or `Name: lat, lon` (or use frontmatter Location)                                                                                                                           | 41.408, -75.662                               |
-| mode            | Display mode                                                                                                                                                                           | **hourly**, daily                             |
-| columns         | Comma-separated list of columns to display                                                                                                                                             |                                               |
-| days            | Calendar days to display                                                                                                                                                               | **7**, 2                                      |
-| startDate       | Start date                                                                                                                                                                             | **today**, +3, 2025-08-15                     |
-| endDate         | Inclusive end date (alternative to days)                                                                                                                                               | +1, +3d, 2025-08-22                           |
-| units           | Unit system. Defaults to the global units setting                                                                                                                                      | metric, imperial                              |
-| cache           | How long cached data stays fresh: a duration, an expiration date (a bare date expires at the end of that day), or `forever`                                                            | **true**, false, forever, 30m, 7d, 2027-01-01 |
-| cellSelection   | Grid cell preference                                                                                                                                                                   | **land**, sea, nearest                        |
-| location        | Alternative location key; accepts `Name: lat, lon` and falls back to the note's `Location` property                                                                                    | Scranton: 41.408,-75.662                      |
-| startTime       | Start hour filter for hourly data                                                                                                                                                      | 6am, 8, 06:00                                 |
-| endTime         | End hour filter for hourly data                                                                                                                                                        | 10pm, 22, 22:00                               |
-| queryParameters | UI controls that adjust the block without editing it; `queryParametersPosition`, `queryParametersLayout`, and `queryParametersCollapsed` place them. See `places-queryparameters-help` | `- name: limit`                               |
+| Setting         | Description                                                                                                                                                                            | Examples                                                                        |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| coordinates     | Location in latitude, longitude order                                                                                                                                                  | `41.408, -75.662`<br>`Scranton: 41.408, -75.662`<br>Omitted - use the note’s `Location` property |
+| mode            | Time interval for weather observations                                                                                                                                                 | **hourly** - one forecast per hour<br>`daily` - one summary per day             |
+| columns         | Comma-separated list of columns to display                                                                                                                                             |                                                                                 |
+| days            | Calendar days to display                                                                                                                                                               | **7**, 2                                                                        |
+| startDate       | Start date                                                                                                                                                                             | **today**                                                                       |
+| endDate         | Inclusive end date (alternative to days)                                                                                                                                               | `+1`                                                                            |
+| units           | Measurement system                                                                                                                                                                     | `metric`, `imperial`<br>Omitted - use global units                              |
+| cache           | How long cached data stays fresh                                                                                                                                                       | **true** - use the default lifetime<br>`1h` - one hour<br>`2027-01-01` - expire at the end of that day<br>`forever` - never expire |
+| cellSelection   | Grid cell preference near the coast                                                                                                                                                    | **land** - prefer land<br>`sea` - prefer water<br>`nearest` - use the closest cell regardless of surface |
+| location        | Location in latitude, longitude order                                                                                                                                                  | `41.408, -75.662`<br>`Scranton: 41.408, -75.662`<br>Omitted - use the note’s `Location` property |
+| startTime       | Start hour filter for hourly data                                                                                                                                                      | `6am`                                                                           |
+| endTime         | End hour filter for hourly data                                                                                                                                                        | `10pm`                                                                          |
+| queryParameters | UI controls that adjust the block without editing it; `queryParametersPosition`, `queryParametersLayout`, and `queryParametersCollapsed` place them. See `places-queryparameters-help` | `queryParameters:`<br>`  - name: limit`<br>`    type: int`<br>`    default: 10` |
 
-## Hourly Columns
+## Hourly columns
 
 | Column        | Description                                    |
 | ------------- | ---------------------------------------------- |
@@ -71,7 +71,7 @@ days: 7
 
 **Default hourly columns:** time, weather, temp, precip_prob, precip_type, precip_amt, wind
 
-## Daily Columns
+## Daily columns
 
 | Column        | Description                                    |
 | ------------- | ---------------------------------------------- |
@@ -93,7 +93,7 @@ days: 7
 
 **Default daily columns:** date, weather, high_low, precip_prob, precip_type, precip_amt, sunrise, sunset
 
-## Column Aliases
+## Column aliases
 
 Supported aliases:
 
@@ -110,13 +110,13 @@ Supported aliases:
 | `cloud_cover`        | `cloud`       |
 | `uv_index`           | `uv`          |
 
-## Date Formats
+## Date formats
 
 - **Relative keywords:** `today`, `tomorrow`, `yesterday`
 - **Relative offsets:** `+3d` (3 days ahead), `-2d`, `+1w` (1 week)
 - **Absolute dates:** `2025-08-15`, `08/15/2025`
 
-## Row Highlighting
+## Row highlighting
 
 Rows are automatically highlighted based on weather severity:
 

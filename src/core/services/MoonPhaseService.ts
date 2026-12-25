@@ -20,20 +20,6 @@ export class MoonPhaseService {
     };
   }
   
-  calculateMoonPhases(startDate: Date, endDate: Date): MoonPhase[] {
-    const moonPhases: MoonPhase[] = [];
-    const currentDate = new Date(startDate);
-    
-    while (currentDate <= endDate) {
-      const moonPhase = this.getMoonPhase(currentDate);
-
-      moonPhases.push(moonPhase);
-
-      currentDate.setDate(currentDate.getDate() + 1);
-    }
-    
-    return moonPhases;
-  }
 
   private calculateIllumination(phase: number): number {
     if (phase <= 0.5) {

@@ -20,12 +20,7 @@ export interface WeatherRequest {
   daily: string[];             
   startDate: string | null;    
   endDate: string | null;      
-  startHour: string | null;    
-  endHour: string | null;      
   forecastDays: number;        
-  pastDays: number;            
-  pastMinutely15: number;      
-  forecastMinutely15: number;  
   units: UnitsSystem;
   cellSelection: CellSelection;  
   origin?: ApiUsageOrigin;
@@ -61,7 +56,7 @@ export class OpenMeteoApiService {
       return [];
     }
 
-    const unitParams = (WEATHER_UNITS[request.units] ?? WEATHER_UNITS.metric).request;
+    const unitParams = WEATHER_UNITS[request.units].request;
     const hasDateRange = request.startDate || request.endDate;
     const hasMinutely15 = request.minutely15.length > 0;
 
@@ -75,15 +70,10 @@ export class OpenMeteoApiService {
         start_date: hasDateRange ? request.startDate : null,
         end_date: hasDateRange ? request.endDate : null,
         forecast_days: [!hasDateRange, request.forecastDays],
-        past_days: [request.pastDays > 0, request.pastDays],
         current: [request.current.length > 0, request.current],
         minutely_15: [hasMinutely15, request.minutely15],
-        forecast_minutely_15: [hasMinutely15 && request.forecastMinutely15 > 0, request.forecastMinutely15],
-        past_minutely_15: [hasMinutely15 && request.pastMinutely15 > 0, request.pastMinutely15],
         hourly: [request.hourly.length > 0, request.hourly],
         daily: [request.daily.length > 0, request.daily],
-        start_hour: request.startHour,
-        end_hour: request.endHour,
       })
     };
 
@@ -204,7 +194,7 @@ export class OpenMeteoApiService {
         c.name || `${c.latitude}, ${c.longitude}`
       ).join('; ');
 
-      throw new Error(`Failed to fetch weather data for ${coordsStr}: ${errorMessage}`);
+      throw new Error(`Failed to fetch weather data for ${coordsStr}: ${errorMessage}`, { cause: error });
     }
   }
 

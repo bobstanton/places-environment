@@ -1,3 +1,4 @@
+export * from './TerrainTiles';
 export * from './api-services/NoaaApiService';
 export * from './api-services/SolarApiService';
 export * from './services/EnvironmentHost';
@@ -21,3 +22,4 @@ export * from './weather/WeatherDataService';
 export * from './weather/WeatherUnits';
 export * from './weather/WeatherVariableDetails';
 export * from './services/TideUnitDetails';
+export * from './overlays/NoaaOverlayPresets';

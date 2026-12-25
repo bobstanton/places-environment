@@ -72,27 +72,6 @@ export function getWeatherDescription(code: number): string {
   return WMO_CODES[code]?.description ?? 'Unknown';
 }
 
-export function getWeatherInfo(code: number): WMOCodeInfo {
-  return WMO_CODES[code] ?? { emoji: '❓', description: 'Unknown' };
-}
-
-export function isPrecipitation(code: number): boolean {
-  return code >= 51;
-}
-
-export function isFrozenPrecipitation(code: number): boolean {
-  return (code >= 56 && code <= 57) ||
-         (code >= 66 && code <= 67) ||
-         (code >= 71 && code <= 77) ||
-         (code >= 85 && code <= 86) ||
-         code === 96 ||
-         code === 99;
-}
-
-export function isThunderstorm(code: number): boolean {
-  return code >= 95;
-}
-
 export function getWeatherSeverity(code: number): number {
   if (code <= 3) return 0;  
   if (code <= 48) return 1;  

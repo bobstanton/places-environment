@@ -3,11 +3,11 @@ id: solar-help
 title: Solar Help
 ---
 
-# Solar Help
+# Solar help
 
 Display sunrise, sunset, solar noon, day length, and twilight events for a location and date range.
 
-## Available Code Blocks
+## Available code blocks
 
 | Code Block                      | Description                                     |
 | ------------------------------- | ----------------------------------------------- |
@@ -19,7 +19,7 @@ Display sunrise, sunset, solar noon, day length, and twilight events for a locat
 | `places-solar-chart-help`       | Show detailed chart help                        |
 | `places-vaultquery-tables-help` | Show VaultQuery table-provider help             |
 
-## Basic Usage
+## Basic usage
 
 ~~~places-solar-table
 location: "Scranton: 41.408, -75.662"
@@ -30,16 +30,16 @@ showTwilight: true
 
 ## Settings
 
-| Setting       | Description                                                                                                                  | Examples                  |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| location      | `lat, lon` or `Name: lat, lon`; omit to use note `Location` frontmatter                                                      | 41.408, -75.662           |
-| startDate     | Start date                                                                                                                   | **today**, +3, 2025-08-15 |
-| endDate       | End date                                                                                                                     | +1, +3d, 2025-08-22       |
-| showTwilight  | Show civil, nautical, and astronomical twilight                                                                              | **true**, false           |
-| showDayLength | Show day length                                                                                                              | **true**, false           |
-| showSolarNoon | Show solar noon                                                                                                              | true, **false**           |
-| height        | Optional chart/table height                                                                                                  | 400px, 50vh               |
-| width         | Width of everything the block renders, its legend and info included. A percentage measures the note's width, vw the window's | 100%, 400px               |
+| Setting       | Description                                                                                                                  | Examples        |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| location      | Location in latitude, longitude order                                                                                        | `41.408, -75.662`<br>`Scranton: 41.408, -75.662`<br>Omitted - use the note’s `Location` property |
+| startDate     | Start date                                                                                                                   | **today**       |
+| endDate       | End date                                                                                                                     | `+1`            |
+| showTwilight  | Show civil, nautical, and astronomical twilight                                                                              | **true**        |
+| showDayLength | Show day length                                                                                                              | **true**        |
+| showSolarNoon | Show solar noon                                                                                                              | **false**       |
+| height        | Optional chart/table height                                                                                                  | `400px`         |
+| width         | Total block width including the legend and information panel                                                                 | `100%` - full note width<br>`100vw` - full window width |
 
 `location` may reference a query parameter, for example `location: {parameter.solarPoint}` with a `location`-typed parameter named `solarPoint`.
 

@@ -1,5 +1,5 @@
 import { type RenderOwner as Component, type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
-import type { EnvironmentHost } from 'places-environment/core';
+import type { EnvironmentHost } from '../services/EnvironmentHost';
 import type { MapHostServices } from "places-shared/services";
 
 export interface EnvironmentPluginHost extends Pick<EnvironmentHost, 'locationFromNote' | 'getDefaultUnits'> {

@@ -1,4 +1,10 @@
 const WEATHER_VARIABLE_MEANINGS: Record<string, string> = {
+  sunrise: 'Time the sun rises',
+  sunset: 'Time the sun sets',
+  visibility: 'Horizontal distance visible through the air',
+  uv_index: 'Ultraviolet radiation index',
+  evapotranspiration: 'Water lost through evaporation and plant transpiration',
+  lightning_potential: 'Potential for lightning activity',
   temperature_2m: 'Air temperature 2 m above ground',
   temperature_80m: 'Air temperature 80 m above ground',
   temperature_120m: 'Air temperature 120 m above ground',
@@ -75,3 +81,9 @@ export function weatherVariableDetail(variable: string): string | undefined {
 
   return aggregate && base ? `${aggregate[1]}: ${base}` : undefined;
 }
+
+export const CELL_SELECTION_DETAILS: Record<string, string> = {
+  land: 'Prefer land',
+  sea: 'Prefer sea',
+  nearest: 'Use the nearest grid cell, land or sea',
+};

@@ -1,38 +1,41 @@
+import type { ExtensionBlockInput } from 'places-shared/settings';
+import { NoaaOverlayCache } from './services/NoaaOverlayCache';
+import { createNoaaOverlayHelp } from './code-block-processor/NoaaOverlayHelp';
+import { MAPTERHORN_IMAGERY, TERRAIN_TILES, ENVIRONMENT_BLOCK_SYNTAX, SYNCED_CACHE_KEYS, createNoaaOverlayPresets } from 'places-environment/core';
 import { registerCodeBlockActions } from 'places-shared/obsidian/ui';
 import { Plugin, App, Setting, MarkdownPostProcessorContext, MarkdownRenderer, Component, type SettingGroupItem } from 'obsidian';
 import { NoaaApiService } from 'places-environment/core';
-import { getLocationStringFromFrontmatter } from './utilities/FrontmatterUtilities';
+import { getLocationStringFromFrontmatter } from 'places-shared/obsidian/utils';
 import { SolarApiService } from 'places-environment/core';
 import { TideDataService } from 'places-environment/core';
-import { TideTableProcessor } from './core/blocks/TideTableProcessor';
-import { TideCardsProcessor } from './core/blocks/TideCardsProcessor';
-import { TideChartProcessor } from './core/blocks/TideChartProcessor';
+import { TideTableProcessor } from 'places-environment/core/blocks/TideTableProcessor';
+import { TideCardsProcessor } from 'places-environment/core/blocks/TideCardsProcessor';
+import { TideChartProcessor } from 'places-environment/core/blocks/TideChartProcessor';
 import { UnitsSystem } from "places-shared/units";
 
-import { SolarTableProcessor } from './core/blocks/SolarTableProcessor';
-import { SolarChartProcessor } from './core/blocks/SolarChartProcessor';
+import { SolarTableProcessor } from 'places-environment/core/blocks/SolarTableProcessor';
+import { SolarChartProcessor } from 'places-environment/core/blocks/SolarChartProcessor';
 
 import { WeatherDataService } from './services/WeatherDataService';
-import { WeatherProcessor } from './core/blocks/WeatherProcessor';
-import { WeatherChartProcessor } from './core/blocks/WeatherChartProcessor';
-import { WeatherTableProcessor } from './core/blocks/WeatherTableProcessor';
-import { WeatherTemplateProcessor } from './core/blocks/WeatherTemplateProcessor';
+import { WeatherProcessor } from 'places-environment/core/blocks/WeatherProcessor';
+import { WeatherChartProcessor } from 'places-environment/core/blocks/WeatherChartProcessor';
+import { WeatherTableProcessor } from 'places-environment/core/blocks/WeatherTableProcessor';
+import { WeatherTemplateProcessor } from 'places-environment/core/blocks/WeatherTemplateProcessor';
 import { WeatherHelpProcessor } from './code-block-processor/WeatherHelpProcessor';
 import { DisposerRenderChild } from './code-block-processor/DisposerRenderChild';
-import { createPlacesWeatherProvider } from 'places-environment/core';
-import { createPlacesTideProvider } from 'places-environment/core';
-import { createPlacesSolarProvider } from 'places-environment/core';
-import { registerVaultQueryTableProviders, type ManagedVaultQueryTableProviderRegistration } from 'vaultquery/api';
+import {
+  createPlacesWeatherProvider, createPlacesTideProvider, createPlacesSolarProvider,
+  WEATHER_DEFINITION_LANGUAGE, TIDE_DEFINITION_LANGUAGE, SOLAR_DEFINITION_LANGUAGE,
+} from 'places-environment/core';
+import { declareVaultQueryProviderBlockLanguages, registerVaultQueryTableProviders, type ManagedVaultQueryTableProviderRegistration } from 'vaultquery/api';
 
-import { IPlaceExtensionSettings, IPlacesExtensionHostSettings, DEFAULT_SETTINGS as MAIN_DEFAULT_SETTINGS } from "places-shared/settings";
+import { IPlaceExtensionSettings, IPlacesExtensionHostSettings } from "places-shared/settings";
 import { readKnapTemplateFile, IPlacePluginExtension, IPlacePluginExtensionExports, IPlacesHostServices, registerPlaceExtensionLifecycle, PLACES_EXTENSION_API_VERSION, type ExtensionSettingsGroup } from "places-shared/obsidian/services";
-import { getErrorMessage, scalarToString, Utilities, ICacheEntry, renderError, logger, configureRequestLogging } from "places-shared/utils";
+import { decodeCachePayload, encodeCachePayload, isZstdCachePayload, type ZstdCachePayload, getErrorMessage, isRecord, scalarToString, ICacheEntry, renderError, logger, configureRequestLogging } from "places-shared/utils";
 import { createFloatingRefreshButton } from "places-shared/obsidian/ui";
-import { initOverlayCompression } from "places-shared/compression";
 
 import { ALL_CODE_BLOCK_DEFINITIONS, ALL_HIGHLIGHT_CONFIGS } from './CodeBlockDefinitions';
 import { DEFAULT_MAX_CACHE_ENTRIES, evictOrdinaryCacheEntries, parseMaxCacheEntries } from './services/PersistentCachePolicy';
-import { decodeCachePayload, encodeCachePayload, isZstdCachePayload } from './services/PersistentCacheCodec';
 import { createWeatherPopupRenderer } from './popup/WeatherPopupRenderer';
 
 import './styles.css';
@@ -44,53 +47,34 @@ import 'places-shared/settings-trace-styles.css';
 const DEFAULT_SETTINGS: Record<string, string> = {
   enableCache: 'true',
   maxCacheEntries: String(DEFAULT_MAX_CACHE_ENTRIES),
-  cache: '{}',
-  lastCleanup: '0'
 };
 
-function isCacheDataRecord(value: unknown): value is Record<string, ICacheEntry> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+type SyncedEntry = ICacheEntry & { d: ZstdCachePayload };
 
-  for (const entry of Object.values(value as Record<string, unknown>)) {
-    if (typeof entry !== 'object' || entry === null || !('k' in entry) || !('t' in entry) || !('d' in entry)) return false;
-    if (typeof entry.k !== 'string' || typeof entry.t !== 'number') return false;
-  }
+function isSyncedEntry(key: string, entry: unknown): entry is SyncedEntry {
+  const { weather, tides, stations, solar } = SYNCED_CACHE_KEYS;
 
-  return true;
+  return (key === stations || key === solar || key.startsWith(`${weather}:`) || key.startsWith(`${tides}:`))
+    && isRecord(entry) && entry.k === key && typeof entry.t === 'number' && isZstdCachePayload(entry.d);
 }
 
 export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePluginExtension {
-  // Created in getPlaceExports, once an API key is available.
-  private noaaService: NoaaApiService | null = null;
-  private solarService: SolarApiService | null = null;
-  private tideDataService: TideDataService | null = null;
-  private tableProcessor: TideTableProcessor | null = null;
-  private cardsProcessor: TideCardsProcessor | null = null;
-  private chartProcessor: TideChartProcessor | null = null;
-
-  private solarTableProcessor: SolarTableProcessor | null = null;
-  private solarChartProcessor: SolarChartProcessor | null = null;
-
-  private weatherDataService: WeatherDataService | null = null;
-  private weatherProcessor: WeatherProcessor | null = null;
-  private weatherChartProcessor: WeatherChartProcessor | null = null;
-  private weatherTableProcessor: WeatherTableProcessor | null = null;
-  private weatherTemplateProcessor: WeatherTemplateProcessor | null = null;
-  private weatherHelpProcessor: WeatherHelpProcessor | null = null;
-
+  readonly settingsDefaults = DEFAULT_SETTINGS;
   private extensionSettings!: IPlaceExtensionSettings;
-  private mainSettings: IPlacesExtensionHostSettings | null = null;
+  private mainSettings!: IPlacesExtensionHostSettings;
   private hostServices!: IPlacesHostServices;
-  private cacheData: Record<string, ICacheEntry> = {};
+  private readonly overlayCache = new NoaaOverlayCache(() => this.app.vault.getName(), () => parseMaxCacheEntries(this.extensionSettings?.maxCacheEntries));
+  private cacheData: Record<string, SyncedEntry> = {};
   private decodedCacheData = new Map<string, { t: number; d: unknown }>();
   private cacheSaveTimer: number | null = null;
   private cacheDirty = false;
+  private cacheIo = Promise.resolve();
+  private cacheClearedAt = 0;
   private vaultQueryTables: ManagedVaultQueryTableProviderRegistration | null = null;
   private vaultQueryRegistration: Promise<ManagedVaultQueryTableProviderRegistration> | null = null;
 
   getPlaceExports(_app: App, extensionSettings: IPlaceExtensionSettings, mainSettings: IPlacesExtensionHostSettings, host: IPlacesHostServices): IPlacePluginExtensionExports {
     configureRequestLogging(mainSettings.developerMode);
-    Utilities.applyDefaults(extensionSettings, DEFAULT_SETTINGS);
 
     this.extensionSettings = extensionSettings;
     this.mainSettings = mainSettings;
@@ -101,28 +85,23 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
       set: (key: string, data: unknown) => this.set(key, data),
     };
 
-    this.noaaService = new NoaaApiService(cacheStore, host.apiUsage);
-    this.solarService = new SolarApiService(cacheStore, host.apiUsage);
-    this.tideDataService = new TideDataService(this.noaaService, this, this.solarService);
-    this.tableProcessor = new TideTableProcessor(this, this.tideDataService);
-    this.cardsProcessor = new TideCardsProcessor(this, this.tideDataService);
-    this.chartProcessor = new TideChartProcessor(this, this.tideDataService);
+    const solarService = new SolarApiService(cacheStore, host.apiUsage);
+    const tideDataService = new TideDataService(new NoaaApiService(cacheStore, host.apiUsage), this, solarService);
+    const weatherDataService = new WeatherDataService(this);
 
-    this.solarTableProcessor = new SolarTableProcessor(this, this.solarService);
-    this.solarChartProcessor = new SolarChartProcessor(this, this.solarService);
+    const overlays = createNoaaOverlayHelp(createNoaaOverlayPresets({
+      get: (key, retention) => this.overlayCache.get(key, retention),
+      set: (key, data, retention) => this.overlayCache.set(key, data, retention),
+      apiUsage: host.apiUsage,
+    }, () => extensionSettings.enableCache !== 'false'));
 
-    this.weatherDataService = new WeatherDataService(this);
-    this.weatherProcessor = new WeatherProcessor(this, this.weatherDataService);
-    this.weatherChartProcessor = new WeatherChartProcessor(this, this.weatherDataService);
-    this.weatherTableProcessor = new WeatherTableProcessor(this, this.weatherDataService);
-    this.weatherTemplateProcessor = new WeatherTemplateProcessor(this, this.weatherDataService);
-    this.weatherHelpProcessor = new WeatherHelpProcessor(this);
-
-    void this.registerVaultQueryProviders();
+    void this.registerVaultQueryProviders(weatherDataService, tideDataService, solarService);
 
     return {
       apiVersion: PLACES_EXTENSION_API_VERSION,
-      codeBlockProcessors: this.getCodeBlockProcessors(),
+      providers: Object.entries(TERRAIN_TILES).map(([name, dem]) => ({ name, terrain: { getDemSource: () => dem } })),
+      overlayPresets: [MAPTERHORN_IMAGERY, ...overlays.overlayPresets],
+      codeBlockProcessors: [...this.getCodeBlockProcessors(tideDataService, solarService, weatherDataService), ...overlays.codeBlockProcessors],
       codeBlockDefinitions: ALL_CODE_BLOCK_DEFINITIONS,
       highlightConfigs: ALL_HIGHLIGHT_CONFIGS,
       popupRenderers: [createWeatherPopupRenderer()],
@@ -131,93 +110,61 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
     };
   }
 
-  async onload() {
-    await initOverlayCompression();
-    const savedData: unknown = await this.loadData();
-
-    if (typeof savedData === 'object' && savedData !== null && 'cacheData' in savedData && isCacheDataRecord(savedData.cacheData)) {
-      this.cacheData = savedData.cacheData;
-    }
+  override async onload() {
+    declareVaultQueryProviderBlockLanguages(this.app, [WEATHER_DEFINITION_LANGUAGE, TIDE_DEFINITION_LANGUAGE, SOLAR_DEFINITION_LANGUAGE]);
+    await this.onExternalSettingsChange();
 
     registerPlaceExtensionLifecycle(this);
   }
   
-  private createEnvironmentBlock(type: string, label: string, getHandler: () => ((source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => void | Promise<void>) | null, refreshLabel?: string): NonNullable<IPlacePluginExtensionExports['codeBlockProcessors']>[number] {
-    return { blockType: type, sourceFormat: type.endsWith('-template') ? 'yaml-template' : 'yaml', indexDependencies: 'notes', colonTextKeys: ['coordinates', 'location'], processor: async (source, el, ctx) => {
-      const handler = getHandler();
-
-      if (!handler) {
-        this.renderProcessorError(el, label, 'Service not initialized.');
-
-        return;
-      }
-
+  private createEnvironmentBlock(type: string, label: string, handler: (source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext) => void | Promise<void>, refreshLabel?: string): NonNullable<IPlacePluginExtensionExports['codeBlockProcessors']>[number] {
+    return { blockType: type, sourceFormat: type.endsWith('-template') ? 'yaml-template' : 'yaml', indexDependencies: 'notes', ...ENVIRONMENT_BLOCK_SYNTAX, processor: async (source, el, ctx) => {
       try {
         await handler(source, el, ctx);
       } catch (error) {
         logger.scope('Places').error(`Error processing ${label}:`, error);
 
         if (refreshLabel) {
-          this.renderRefreshableProcessorError(el, ctx, label, (error as Error).message, refreshLabel, async () => {
-            const retry = getHandler();
-
-            if (!retry) {
-              throw new Error('Service not initialized.');
-            }
-
-            await retry(source, el, ctx);
+          this.renderRefreshableProcessorError(el, ctx, label, getErrorMessage(error), refreshLabel, async () => {
+            await handler(source, el, ctx);
           });
         } else {
-          this.renderProcessorError(el, label, (error as Error).message);
+          this.renderProcessorError(el, label, getErrorMessage(error));
         }
       }
     }};
   }
 
-  private getCodeBlockProcessors(): NonNullable<IPlacePluginExtensionExports['codeBlockProcessors']> {
-    const dataBlock = (get: () => { processCodeBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> } | null) => () => {
-      const processor = get();
-
-      return processor ? processor.processCodeBlock.bind(processor) : null;
-    };
-    const helpBlock = (invoke: (help: WeatherHelpProcessor, source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => void) => () => {
-      const help = this.weatherHelpProcessor;
-
-      return help ? (source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => invoke(help, source, el, ctx) : null;
-    };
+  private getCodeBlockProcessors(tideDataService: TideDataService, solarService: SolarApiService, weatherDataService: WeatherDataService): NonNullable<IPlacePluginExtensionExports['codeBlockProcessors']> {
+    const dataBlock = (processor: { processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> }) => processor.processCodeBlock.bind(processor);
+    const help = new WeatherHelpProcessor(this);
 
     return [
-      this.createEnvironmentBlock("places-tide-table", "tide table", dataBlock(() => this.tableProcessor)),
-      this.createEnvironmentBlock("places-tide-cards", "tide cards", dataBlock(() => this.cardsProcessor)),
-      this.createEnvironmentBlock("places-tide-chart", "tide chart", dataBlock(() => this.chartProcessor)),
-      this.createEnvironmentBlock("places-solar-table", "solar table", dataBlock(() => this.solarTableProcessor)),
-      this.createEnvironmentBlock("places-solar-chart", "solar chart", dataBlock(() => this.solarChartProcessor)),
-      this.createEnvironmentBlock("places-weather", "weather", dataBlock(() => this.weatherProcessor), "Refresh weather"),
-      this.createEnvironmentBlock("places-weather-chart", "weather chart", dataBlock(() => this.weatherChartProcessor), "Refresh weather chart"),
-      this.createEnvironmentBlock("places-weather-table", "weather table", dataBlock(() => this.weatherTableProcessor), "Refresh weather table"),
-      this.createEnvironmentBlock("places-weather-template", "weather template", dataBlock(() => this.weatherTemplateProcessor), "Refresh weather template"),
-      this.createEnvironmentBlock("places-tide-help", "tide help", helpBlock((help, source, el, ctx) => help.processTideHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-tide-table-help", "tide table help", helpBlock((help, source, el, ctx) => help.processTideTableHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-tide-cards-help", "tide cards help", helpBlock((help, source, el, ctx) => help.processTideCardsHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-tide-chart-help", "tide chart help", helpBlock((help, source, el, ctx) => help.processTideChartHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-solar-help", "solar help", helpBlock((help, source, el, ctx) => help.processSolarHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-solar-table-help", "solar table help", helpBlock((help, source, el, ctx) => help.processSolarTableHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-solar-chart-help", "solar chart help", helpBlock((help, source, el, ctx) => help.processSolarChartHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-weather-help", "weather help", helpBlock((help, source, el, ctx) => help.processGeneralHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-weather-chart-help", "weather chart help", helpBlock((help, source, el, ctx) => help.processChartHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-weather-table-help", "weather table help", helpBlock((help, source, el, ctx) => help.processTableHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-weather-template-help", "weather template help", helpBlock((help, source, el, ctx) => help.processTemplateHelp(source, el, ctx))),
-      this.createEnvironmentBlock("places-vaultquery-tables-help", "vaultquery tables help", helpBlock((help, source, el, ctx) => help.processVaultQueryHelp(source, el, ctx))),
+      this.createEnvironmentBlock("places-tide-table", "tide table", dataBlock(new TideTableProcessor(this, tideDataService))),
+      this.createEnvironmentBlock("places-tide-cards", "tide cards", dataBlock(new TideCardsProcessor(this, tideDataService))),
+      this.createEnvironmentBlock("places-tide-chart", "tide chart", dataBlock(new TideChartProcessor(this, tideDataService))),
+      this.createEnvironmentBlock("places-solar-table", "solar table", dataBlock(new SolarTableProcessor(this, solarService))),
+      this.createEnvironmentBlock("places-solar-chart", "solar chart", dataBlock(new SolarChartProcessor(this, solarService))),
+      this.createEnvironmentBlock("places-weather", "weather", dataBlock(new WeatherProcessor(this, weatherDataService)), "Refresh weather"),
+      this.createEnvironmentBlock("places-weather-chart", "weather chart", dataBlock(new WeatherChartProcessor(this, weatherDataService)), "Refresh weather chart"),
+      this.createEnvironmentBlock("places-weather-table", "weather table", dataBlock(new WeatherTableProcessor(this, weatherDataService)), "Refresh weather table"),
+      this.createEnvironmentBlock("places-weather-template", "weather template", dataBlock(new WeatherTemplateProcessor(this, weatherDataService)), "Refresh weather template"),
+      this.createEnvironmentBlock("places-tide-help", "tide help", (source, el, ctx) => help.processTideHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-tide-table-help", "tide table help", (source, el, ctx) => help.processTideTableHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-tide-cards-help", "tide cards help", (source, el, ctx) => help.processTideCardsHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-tide-chart-help", "tide chart help", (source, el, ctx) => help.processTideChartHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-solar-help", "solar help", (source, el, ctx) => help.processSolarHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-solar-table-help", "solar table help", (source, el, ctx) => help.processSolarTableHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-solar-chart-help", "solar chart help", (source, el, ctx) => help.processSolarChartHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-weather-help", "weather help", (source, el, ctx) => help.processGeneralHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-weather-chart-help", "weather chart help", (source, el, ctx) => help.processChartHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-weather-table-help", "weather table help", (source, el, ctx) => help.processTableHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-weather-template-help", "weather template help", (source, el, ctx) => help.processTemplateHelp(source, el, ctx)),
+      this.createEnvironmentBlock("places-vaultquery-tables-help", "vaultquery tables help", (source, el, ctx) => help.processVaultQueryHelp(source, el, ctx)),
     ];
   }
 
-  private async registerVaultQueryProviders(): Promise<void> {
-    if (!this.weatherDataService || !this.tideDataService) {
-      logger.scope('Places').warn('[Environment VaultQuery] Provider registration skipped: services are not initialized');
-
-      return;
-    }
-
+  private async registerVaultQueryProviders(weatherDataService: WeatherDataService, tideDataService: TideDataService, solarService: SolarApiService): Promise<void> {
     if (this.vaultQueryRegistration !== null) {
       logger.scope('Places').info('[Environment VaultQuery] Provider registration skipped: managed registration already exists');
 
@@ -227,9 +174,9 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
     const registration = registerVaultQueryTableProviders(this.app, {
       pluginId: 'places-environment',
       providers: [
-        createPlacesWeatherProvider(this.weatherDataService),
-        createPlacesTideProvider(this.tideDataService),
-        createPlacesSolarProvider(this, this.solarService!),
+        createPlacesWeatherProvider(weatherDataService),
+        createPlacesTideProvider(tideDataService),
+        createPlacesSolarProvider(this, solarService),
       ],
       logger: {
         debug: message => logger.scope('Places').debug(message),
@@ -247,7 +194,8 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
     }
   }
 
-  onunload() {
+  override onunload() {
+    this.overlayCache.close();
     if (this.cacheSaveTimer !== null) {
       window.clearTimeout(this.cacheSaveTimer);
       this.cacheSaveTimer = null;
@@ -255,21 +203,6 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
 
     void this.flushCacheSave();
     void this.disposeVaultQueryProviders();
-
-    this.noaaService = null;
-    this.tideDataService = null;
-    this.tableProcessor = null;
-    this.chartProcessor = null;
-
-    this.solarTableProcessor = null;
-    this.solarChartProcessor = null;
-
-    this.weatherDataService = null;
-    this.weatherProcessor = null;
-    this.weatherChartProcessor = null;
-    this.weatherTableProcessor = null;
-    this.weatherTemplateProcessor = null;
-    this.weatherHelpProcessor = null;
   }
 
   private async disposeVaultQueryProviders(): Promise<void> {
@@ -292,7 +225,6 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
     }
 
     if (!entry) return null;
-    if (!isZstdCachePayload(entry.d)) return entry;
 
     const memo = this.decodedCacheData.get(cacheKey);
 
@@ -343,21 +275,15 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
   }
 
   getDefaultUnits(): UnitsSystem {
-    // mainSettings is null only before getPlaceExports has run, and the code
-    // blocks that consult this are not registered until it has.
-    return this.mainSettings?.units ?? MAIN_DEFAULT_SETTINGS.units;
+    return this.mainSettings.units;
   }
 
   getHostServices(): IPlacesHostServices {
     return this.hostServices;
   }
 
-  getMainSettings(): IPlacesExtensionHostSettings {
-    return this.mainSettings ?? MAIN_DEFAULT_SETTINGS;
-  }
-
   async set(cacheKey: string, data: unknown, retention?: 'forever'): Promise<void> {
-    const timestamp = Date.now();
+    const timestamp = Math.max(Date.now(), this.cacheClearedAt + 1);
     const payload = encodeCachePayload(data);
 
     this.cacheData[cacheKey] = {
@@ -368,14 +294,63 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
     };
     this.decodedCacheData.set(cacheKey, { t: timestamp, d: data });
 
-    // Evict-on-write only. Explicitly permanent entries neither count toward
-    // the configurable cap nor participate in capacity eviction.
-    evictOrdinaryCacheEntries(
-      this.cacheData,
-      parseMaxCacheEntries(this.extensionSettings?.maxCacheEntries),
-    );
-
+    this.trimCache();
     this.scheduleCacheSave();
+  }
+
+  private trimCache(): void {
+    const removed = evictOrdinaryCacheEntries(this.cacheData, parseMaxCacheEntries(this.extensionSettings?.maxCacheEntries));
+
+    for (const key of removed) this.decodedCacheData.delete(key);
+  }
+
+  private async reloadCache(): Promise<void> {
+    const saved: unknown = await this.loadData();
+
+    if (saved === null && !(await this.app.vault.adapter.exists(`${this.manifest.dir}/data.json`))) return;
+    if (!isRecord(saved) || !isRecord(saved.cacheData)) throw new Error('Invalid environment cache data.');
+
+    if (typeof saved.cacheClearedAt === 'number' && saved.cacheClearedAt > this.cacheClearedAt) {
+      this.cacheClearedAt = saved.cacheClearedAt;
+      for (const [key, entry] of Object.entries(this.cacheData)) {
+        if (entry.t <= this.cacheClearedAt) {
+          delete this.cacheData[key];
+          this.decodedCacheData.delete(key);
+        }
+      }
+    }
+
+    for (const [key, entry] of Object.entries(saved.cacheData)) {
+      if (!isSyncedEntry(key, entry)) continue;
+      const local = this.cacheData[key];
+
+      if (entry.t <= this.cacheClearedAt || local?.t > entry.t) continue;
+      if (local?.t === entry.t) {
+        if (entry.retention === 'forever') local.retention = 'forever';
+        continue;
+      }
+      this.cacheData[key] = entry;
+      this.decodedCacheData.delete(key);
+    }
+    if (this.extensionSettings) this.trimCache();
+  }
+
+  override onExternalSettingsChange(): Promise<void> {
+    return this.queueCacheIo('reload');
+  }
+
+  private queueCacheIo(action: 'reload' | 'save' | 'clear'): Promise<void> {
+    const pending = this.cacheIo.then(async () => {
+      if (action !== 'clear') await this.reloadCache();
+      if (action !== 'reload') await this.saveData({ cacheData: { ...this.cacheData }, cacheClearedAt: this.cacheClearedAt });
+    });
+
+    this.cacheIo = pending.catch((error: unknown) => {
+      if (action !== 'reload') this.cacheDirty = true;
+      logger.scope('Cache').warn('Could not synchronize environment cache', error);
+    });
+
+    return action === 'clear' ? pending : this.cacheIo;
   }
 
   // saveData rewrites the whole multi-megabyte cache file. Writes are coalesced
@@ -394,7 +369,7 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
     if (!this.cacheDirty) return;
     this.cacheDirty = false;
 
-    await this.saveData({ cacheData: this.cacheData });
+    await this.queueCacheIo('save');
   }
 
   getSize(): { count: number; sizeKB: number } {
@@ -406,6 +381,7 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
   }
 
   async clear(): Promise<void> {
+    this.cacheClearedAt = Date.now();
     this.cacheData = {};
     this.decodedCacheData.clear();
     this.cacheDirty = false;
@@ -415,7 +391,7 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
       this.cacheSaveTimer = null;
     }
 
-    await this.saveData({ cacheData: this.cacheData });
+    await Promise.all([this.queueCacheIo('clear'), this.overlayCache.clear()]);
   }
 
   private renderProcessorError(el: HTMLElement, processorType: string, message: string): void {
@@ -450,17 +426,16 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
     const cacheItems: SettingGroupItem[] = [
       {
         name: 'Enable caching',
-        desc: 'Cache environmental data for later use.',
         control: { type: 'toggle', key: 'enableCache' },
       },
       {
         name: 'Maximum cached entries',
-        desc: 'Maximum ordinary entries retained in the environment cache.',
-        control: { type: 'number', key: 'maxCacheEntries', placeholder: String(DEFAULT_MAX_CACHE_ENTRIES), min: 1, max: 10000 },
+        desc: 'Applies separately to weather overlays on this device and to weather, tides, and solar data. Excludes permanent entries.',
+        control: { type: 'number', key: 'maxCacheEntries', min: 1, max: 10000 },
       },
       {
         name: 'Cache information',
-        render: (setting) => this.renderCacheInformation(setting, settings),
+        render: (setting) => this.renderCacheInformation(setting),
       },
     ];
     const attributionItem: SettingGroupItem = {
@@ -476,8 +451,7 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
       heading: 'Environment',
       category: 'feature',
       displayValue: () => settings.enableCache === 'false' ? 'Cache off' : 'Cache on',
-      items: [...cacheItems, attributionItem],
-      pageItems: [
+      items: [
         { type: 'group', heading: 'Cache', items: cacheItems },
         { type: 'group', heading: 'Data sources', items: [attributionItem] },
       ],
@@ -498,7 +472,8 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
           const maxEntries = parseMaxCacheEntries(scalarToString(value));
 
           settings.maxCacheEntries = String(maxEntries);
-          evictOrdinaryCacheEntries(this.cacheData, maxEntries);
+          this.trimCache();
+          void this.overlayCache.trim();
           this.scheduleCacheSave();
 
           return;
@@ -553,30 +528,21 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
     disclaimerP.setText('Data comes from these free public APIs; their usage terms apply.');
   }
 
-  private renderCacheInformation(setting: Setting, settings: IPlaceExtensionSettings): void {
+  private renderCacheInformation(setting: Setting): void {
     const { count, sizeKB } = this.getSize();
-    const lastCleanup = parseInt(settings.lastCleanup || '0');
+    const summary = `Weather, tides, and solar data use ${sizeKB} KB across ${count} entries.`;
 
-    let descText = `Cache contains ${count} entries using ${sizeKB} KB.`;
-
-    if (count > 0) {
-      descText += ` Cache entries are automatically cleaned up after 30 days.`;
-
-      const cleanupDate = lastCleanup > 0 ? new Date(lastCleanup).toLocaleDateString() : 'Never';
-
-      descText += ` Last cleanup: ${cleanupDate} (cleanup runs every 7 days).`;
-    }
-
-    setting.setDesc(descText);
+    setting.setDesc(summary);
+    void this.overlayCache.count().then(total => {
+      if (total !== undefined) setting.setDesc(`${summary} weather overlays on this device have ${total} entries.`);
+    });
     setting.addButton(button => {
       button.setButtonText('Clear cache');
       button.setDestructive();
       button.onClick(async () => {
         await this.clear();
-        const newDescText = `Cache contains 0 entries using 0 KB. Cache entries are automatically cleaned up after 30 days or when the plugin is updated.`;
-
-        setting.setDesc(newDescText);
-        button.setButtonText('Cache cleared!');
+        setting.setDesc('Cache empty.');
+        button.setButtonText('Cache cleared');
         window.setTimeout(() => {
           button.setButtonText('Clear cache');
         }, 2000);

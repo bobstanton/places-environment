@@ -8,7 +8,7 @@ export class DisposerRenderChild extends MarkdownRenderChild {
     super(containerEl);
   }
 
-  onunload(): void {
+  override onunload(): void {
     this.dispose();
   }
 }

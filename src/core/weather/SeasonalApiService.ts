@@ -6,6 +6,8 @@ import { trackApiUsage, type ApiUsageOrigin, type ApiUsageRecorder } from "place
 const SEASONAL_USAGE = { provider: 'open-meteo', service: 'weather' } as const;
 
 import { NamedCoordinate, WeatherResponse } from './OpenMeteoApiService';
+import { WEATHER_UNITS } from './WeatherUnits';
+import { isRecord } from "places-shared/utils";
 
 export interface SeasonalRequest {
   coordinates: NamedCoordinate[];
@@ -89,6 +91,7 @@ export class SeasonalApiService {
         longitude: String(coord.longitude),
         timezone: 'auto',
         models: SEASONAL_MODEL,
+        ...WEATHER_UNITS[request.units].request,
       });
 
       if (hourlyVars.length > 0) params.set('hourly', hourlyVars.join(','));
@@ -97,36 +100,24 @@ export class SeasonalApiService {
       if (request.endDate) params.set('end_date', request.endDate);
       if (request.cellSelection) params.set('cell_selection', request.cellSelection);
 
-      if (request.units === 'imperial') {
-        params.set('temperature_unit', 'fahrenheit');
-        params.set('precipitation_unit', 'inch');
-      }
-
       const response = await trackApiUsage(this.usage, { ...SEASONAL_USAGE, ...(request.origin ? { origin: request.origin } : {}) }, () => this.fetchJson(`${this.URL}?${String(params)}`));
 
       if (response.status < 200 || response.status >= 300) {
-        let errorMsg = `HTTP ${response.status}`;
-        const errorData = response.json as Record<string, unknown> | undefined;
-
-        if (errorData) {
-          const detail = errorData.reason ?? errorData.error;
-
-          if (typeof detail === 'string' || typeof detail === 'number' || typeof detail === 'boolean') {
-            errorMsg = String(detail);
-          }
-        }
-
+        const reason: unknown = isRecord(response.json) ? response.json.reason : undefined;
+        const errorMsg = typeof reason === 'string' ? reason : `HTTP ${response.status}`;
         const coordLabel = coord.name || `${coord.latitude}, ${coord.longitude}`;
 
         throw new Error(`Failed to fetch seasonal forecast for ${coordLabel}: ${errorMsg}`);
       }
 
-      const data = response.json as Record<string, unknown>;
-      const hourly = data.hourly as Record<string, unknown> | undefined;
-      const daily = data.daily as Record<string, unknown> | undefined;
-      const utcOffsetSeconds = (data.utc_offset_seconds as number) || 0;
-      const timezone = (data.timezone as string) || 'UTC';
-      const timezoneAbbreviation = (data.timezone_abbreviation as string) || 'UTC';
+      const data: unknown = response.json;
+
+      if (!isRecord(data)) throw new Error('Seasonal API returned an invalid response');
+      const hourly = isRecord(data.hourly) ? data.hourly : undefined;
+      const daily = isRecord(data.daily) ? data.daily : undefined;
+      const utcOffsetSeconds = (typeof data.utc_offset_seconds === 'number' && data.utc_offset_seconds) || 0;
+      const timezone = (typeof data.timezone === 'string' && data.timezone) || 'UTC';
+      const timezoneAbbreviation = (typeof data.timezone_abbreviation === 'string' && data.timezone_abbreviation) || 'UTC';
 
       const weatherResponse: WeatherResponse = {
         coordinates: coord,
@@ -135,9 +126,9 @@ export class SeasonalApiService {
         utcOffsetSeconds,
       };
 
-      if (hourly?.time) {
-        const times = (hourly.time as string[]).map(dateTimeStr =>
-          this.localDateTimeStringToDate(dateTimeStr, utcOffsetSeconds)
+      if (Array.isArray(hourly?.time)) {
+        const times = hourly.time.map((dateTimeStr: unknown) =>
+          this.localDateTimeStringToDate(String(dateTimeStr), utcOffsetSeconds)
         );
 
         weatherResponse.hourly = { time: times };
@@ -151,9 +142,9 @@ export class SeasonalApiService {
         }
       }
 
-      if (daily?.time) {
-        const times = (daily.time as string[]).map(dateStr =>
-          this.localDateTimeStringToDate(`${dateStr}T00:00:00`, utcOffsetSeconds)
+      if (Array.isArray(daily?.time)) {
+        const times = daily.time.map((dateStr: unknown) =>
+          this.localDateTimeStringToDate(`${String(dateStr)}T00:00:00`, utcOffsetSeconds)
         );
 
         weatherResponse.daily = { time: times };

@@ -1,5 +1,6 @@
-import { TIDE_UNIT_DETAILS } from './TideUnitDetails';
+import { TIDE_DATUM_DETAILS, TIDE_UNIT_DETAILS } from './TideUnitDetails';
 import type {
+  ProviderDefinitionBlockContext,
   ProviderDefinitionCompletionConfig,
   ProviderRefreshContext,
   ProviderRefreshDefinition,
@@ -11,15 +12,15 @@ import type {
 import type { TideDataService } from './TideDataService';
 import type { TideCodeBlockSettings, TideData, TidePoint } from '../types';
 import { logger, roundTo } from "places-shared/utils";
-import { CACHE_VALUE_SUGGESTIONS, CodeBlockReader, describeCachePolicy } from "places-shared/settings";
-import { locationString, textColumn, integerColumn, realColumn, parseRequestedTableList, refreshesFromSource, sharedValueCompletions } from '../weather/VaultQueryProviderShared';
+import { CACHE_VALUE_SUGGESTIONS, describeCachePolicy, type CodeBlockReader } from "places-shared/settings";
+import { parseProviderBlock, locationString, textColumn, integerColumn, realColumn, parseRequestedTableList, refreshesFromSource, sharedValueCompletions } from '../weather/VaultQueryProviderShared';
 
 const PLACES_TIDE_PROVIDER_ID = 'places-environment.tides';
 
 const STATIONS_TABLE = 'tide_stations';
 const PREDICTIONS_TABLE = 'tide_predictions';
 const DAILY_TABLE = 'tide_daily';
-const TIDE_DEFINITION_LANGUAGE = 'places-tides-vaultquery';
+export const TIDE_DEFINITION_LANGUAGE = 'places-tides-vaultquery';
 const TIDE_STALE_AFTER_MS = 6 * 60 * 60 * 1000;
 const TIDE_DAILY_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 
@@ -30,7 +31,7 @@ const TIDE_COMPLETIONS: ProviderDefinitionCompletionConfig = {
     { label: 'location', detail: 'Location name or coordinates' },
     { label: 'station' },
     { label: 'stationId', detail: 'Fetch this station directly, skipping the nearest-station lookup' },
-    { label: 'maxStations', detail: 'Maximum nearby stations per location; total capped at 10' },
+    { label: 'maxStations', detail: 'Maximum nearby stations per location' },
     { label: 'datum', detail: 'Prediction datum' },
     { label: 'units' },
     { label: 'startDate' },
@@ -40,15 +41,15 @@ const TIDE_COMPLETIONS: ProviderDefinitionCompletionConfig = {
   ],
   values: {
     tables: [
-      { label: 'stations', detail: 'Populate tide_stations' },
-      { label: 'predictions', detail: 'Populate tide_predictions' },
-      { label: 'daily', detail: 'Populate tide_daily' },
+      { label: 'stations', detail: 'Default · Populate tide_stations' },
+      { label: 'predictions', detail: 'Default · Populate tide_predictions' },
+      { label: 'daily', detail: 'Default · Populate tide_daily' },
     ],
-    datum: sharedValueCompletions('datum'),
-    units: Object.entries(TIDE_UNIT_DETAILS).map(([label, detail]) => ({ label, detail })),
+    datum: sharedValueCompletions(TIDE_DATUM_DETAILS, 'mllw'),
+    units: sharedValueCompletions(TIDE_UNIT_DETAILS),
     cache: CACHE_VALUE_SUGGESTIONS.map(suggestion => ({ label: suggestion.value, detail: suggestion.detail })),
     maxStations: [
-      { label: '1', detail: 'Nearest station per location' },
+      { label: '1', detail: 'Default · Nearest station per location' },
       { label: '3' },
       { label: '5' },
       { label: '10' },
@@ -62,29 +63,30 @@ type TideProviderRequest = {
   settings: TideCodeBlockSettings;
 };
 
-export function createPlacesTideProvider(tideDataService: TideDataService): VaultQueryTableProvider {
+export function createPlacesTideProvider(tideDataService: TideDataService): VaultQueryTableProvider<TideProviderRequest> {
   return {
     id: PLACES_TIDE_PROVIDER_ID,
     displayName: 'Places tides',
     tables: [createStationTableDefinition(), createPredictionTableDefinition(), createDailyTableDefinition()],
     definitionBlock: {
+      noteParameters: true,
       language: TIDE_DEFINITION_LANGUAGE,
       completions: TIDE_COMPLETIONS,
-      parse: (source, context) => parseTideDefinition(source, context.path, tideDataService),
+      parse: (source, context) => parseProviderBlock(source, context, { noteText: ['location', 'station', 'stationId', 'startDate', 'endDate', 'days', 'datum', 'units', 'name', 'tables', 'cache', 'maxStations'], colonText: ['location'] }, block => parseTideDefinition(block, context, tideDataService)),
     },
     refresh: async context => refreshTideDefinition(context, tideDataService),
   };
 }
 
-function parseTideDefinition(source: string, sourcePath: string, tideDataService: TideDataService): ProviderRefreshDefinition {
-  const block = new CodeBlockReader(source, { colonTextKeys: ['location'] });
+function parseTideDefinition(block: CodeBlockReader, context: ProviderDefinitionBlockContext, tideDataService: TideDataService): ProviderRefreshDefinition<TideProviderRequest> {
+  const sourcePath = context.path;
   const id = block.text('id')?.trim();
 
   if (!id) {
     throw new Error('places-tides-vaultquery requires an id. Example: id: atlantic-city');
   }
 
-  const settings = tideDataService.parseCodeBlockSettings(source, { sourcePath });
+  const settings = tideDataService.parseCodeBlockSettings(block, { sourcePath });
   const requestedTables = parseRequestedTables(block.textList('tables').join(','));
   const name = block.text('name')?.trim() || id;
 
@@ -96,12 +98,8 @@ function parseTideDefinition(source: string, sourcePath: string, tideDataService
   };
 }
 
-async function refreshTideDefinition(context: ProviderRefreshContext, tideDataService: TideDataService): Promise<ProviderRefreshResult> {
-  const request = context.request as TideProviderRequest | undefined;
-
-  if (!request?.settings) {
-    throw new Error(`Missing tide request for definition: ${context.definitionId}`);
-  }
+async function refreshTideDefinition(context: ProviderRefreshContext<TideProviderRequest>, tideDataService: TideDataService): Promise<ProviderRefreshResult> {
+  const { request } = context;
 
   logger.scope('Tides').debug('[VaultQueryTideProvider] refresh requested', {
     providerId: context.providerId,
@@ -178,7 +176,6 @@ function buildStationRow(tideData: TideData): Record<string, ProviderRowValue> {
     state: tideData.station.state,
     requested_location: requested ? locationString(requested.latitude, requested.longitude) : null,
     distance_km: tideData.station.distance_km ?? null,
-    capabilities_json: JSON.stringify(tideData.station.capabilities),
     datum_supported_json: JSON.stringify(tideData.station.datum_supported),
   };
 }
@@ -368,7 +365,6 @@ function createStationTableDefinition(): ProviderTableDefinition {
       textColumn('state'),
       textColumn('requested_location'),
       realColumn('distance_km'),
-      textColumn('capabilities_json'),
       textColumn('datum_supported_json'),
     ],
   };
@@ -402,6 +398,7 @@ function createPredictionTableDefinition(): ProviderTableDefinition {
     indexes: [
       { name: 'idx_tide_predictions_station_time', columns: ['station_id', 'time'] },
       { name: 'idx_tide_predictions_id_date', columns: ['id', 'date'] },
+      { name: 'idx_tide_predictions_id_time', columns: ['id', 'time'] },
     ],
   };
 }

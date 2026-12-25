@@ -1,22 +1,16 @@
 import { sleep } from "places-shared/utils";
 
 export interface BatchOptions {
-  batchSize?: number;
-  delayBetweenBatchesMs?: number;
+  batchSize: number;
+  delayBetweenBatchesMs: number;
 }
-
-const DEFAULT_BATCH_OPTIONS: Required<BatchOptions> = {
-  batchSize: 3,
-  delayBetweenBatchesMs: 100,
-};
 
 export interface BatchResult<T> {
   results: T[];
   errors: Array<{ index: number; error: Error }>;
 }
 
-export async function processBatches<T, R>(items: T[], processFn: (item: T, index: number) => Promise<R>, options?: BatchOptions): Promise<BatchResult<R>> {
-  const opts = { ...DEFAULT_BATCH_OPTIONS, ...options };
+export async function processBatches<T, R>(items: T[], processFn: (item: T, index: number) => Promise<R>, opts: BatchOptions): Promise<BatchResult<R>> {
   const results: R[] = [];
   const errors: Array<{ index: number; error: Error }> = [];
 

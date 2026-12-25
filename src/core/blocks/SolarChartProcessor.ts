@@ -1,36 +1,37 @@
+import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
-import { SolarApiService } from 'places-environment/core';
-import type { SolarEvent } from 'places-environment/core';
+import { SolarApiService } from '../api-services/SolarApiService';
+import type { SolarEvent } from '../types';
 import { NamedCoordinate } from "places-shared/geo";
-import { CACHE_DEFAULT, CodeBlockReader, parseBoolean, parseCacheSetting, DateParser, type CachePolicy } from "places-shared/settings";
+import { CACHE_DEFAULT, parseBoolean, parseCacheSetting, DateParser, type CachePolicy } from "places-shared/settings";
 import { formatDisplayCoordinate } from "places-shared/utils";
-import { Chart, LineController, LineElement, PointElement, LinearScale, Filler, Legend, Tooltip, ChartDataset } from 'chart.js';
+import { Chart, LineController, LineElement, PointElement, LinearScale, Filler, Legend, Tooltip, ChartDataset, type ChartOptions } from 'chart.js';
 import { BaseEnvironmentProcessor } from './BaseEnvironmentProcessor';
 import type { EnvironmentPluginHost } from './EnvironmentPluginHost';
 import { TWILIGHT_STAGES, TWILIGHT_STAGE_LABELS, twilightIntervalsForDay, splitSeriesAtBoundaries, twilightSegmentFill, paintSolarNoonLine, type TwilightInterval } from '../utilities/SolarShading';
-import { getSunPosition, azimuthToCompass } from 'places-environment/core';
+import { getSunPosition, azimuthToCompass } from '../services/SolarPositionService';
 import { renderSettingsTraceIfRequested } from './SettingsDebugTrace';
 import { parseWallClockTime } from '../utilities/DateTimeUtilities';
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, Filler, Legend, Tooltip);
 
 export interface SolarChartSettings {
-  location?: NamedCoordinate;
-  startDate?: Date;
-  endDate?: Date;
+  location: NamedCoordinate;
+  startDate: Date;
+  endDate: Date;
   timezone?: string;
   // Always set: defaults are spread before block values are applied
   height: string;
-  showHeader?: boolean;
-  showSummary?: boolean;
-  showLegend?: boolean;
+  showHeader: boolean;
+  showSummary: boolean;
+  showLegend: boolean;
   // 'rows' stacks each day; 'continuous' draws one curve/band flowing left to right.
-  layout?: 'rows' | 'continuous';
+  layout: 'rows' | 'continuous';
   cachePolicy: CachePolicy;
 }
 
-const SolarChartDefaultSettings: SolarChartSettings = {
+const SolarChartDefaultSettings: Omit<SolarChartSettings, 'location' | 'startDate' | 'endDate'> = {
   height: '320px',
   showHeader: true,
   showSummary: true,
@@ -49,6 +50,45 @@ interface SummaryRef {
 const SAMPLE_STEP_MINUTES = 10;
 const MINUTES_PER_DAY = 24 * 60;
 
+function solarChartOptions(
+  yMin: number, yMax: number, minutes: number, stepSize: number,
+  formatTick: (minute: number) => string, formatTitle = formatTick,
+): ChartOptions {
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: false,
+    interaction: { mode: 'nearest', intersect: false, axis: 'x' },
+    scales: {
+      x: {
+        type: 'linear', min: 0, max: minutes,
+        ticks: { stepSize, callback: value => typeof value === 'number' ? formatTick(value) : value },
+        grid: { display: true },
+      },
+      y: {
+        type: 'linear', min: yMin, max: yMax,
+        title: { display: true, text: 'Sun altitude' },
+        ticks: { callback: value => `${value}°` },
+      },
+    },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        mode: 'nearest', intersect: false, axis: 'x',
+        callbacks: {
+          title: items => items.length ? formatTitle(items[0].parsed.x ?? 0) : '',
+          label: context => {
+            const label = context.dataset.label || '';
+
+            return label === 'Horizon' ? '' : `${label}: ${Math.round(context.parsed.y ?? 0)}°`;
+          },
+        },
+      },
+    },
+  };
+}
+
+
 export class SolarChartProcessor extends BaseEnvironmentProcessor {
   private solarService: SolarApiService;
 
@@ -57,10 +97,8 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
     this.solarService = solarService;
   }
 
-  async processCodeBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
+  async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
     await this.renderCodeBlock(source, el, ctx, {
-      loadingClass: 'solar-chart-loading',
-      loadingText: 'Loading solar data...',
       errorMessage: 'Failed to render solar chart',
       refreshLabel: 'Refresh solar chart',
       render: async (forceRefresh) => {
@@ -71,26 +109,22 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
     });
   }
 
-  private parseCodeBlockSettings(source: string, ctx: MarkdownPostProcessorContext): SolarChartSettings {
-    const block = new CodeBlockReader(source);
-    const settings: SolarChartSettings = { ...SolarChartDefaultSettings };
-
-    if (block.text('height')) settings.height = block.text('height')!;
-    settings.showHeader = parseBoolean(block.raw('showHeader'), SolarChartDefaultSettings.showHeader!);
-    settings.showSummary = parseBoolean(block.raw('showSummary'), SolarChartDefaultSettings.showSummary!);
-    settings.showLegend = parseBoolean(block.raw('showLegend'), SolarChartDefaultSettings.showLegend!);
-    settings.layout = block.text('layout')?.trim().toLowerCase() === 'continuous' ? 'continuous' : 'rows';
-
+  private parseCodeBlockSettings(source: ExtensionBlockInput, ctx: MarkdownPostProcessorContext): SolarChartSettings {
+    const block = source.settings;
     // With endDate set, the chart renders a section per day across the range;
     // otherwise it shows the start day only.
     const start = block.text('startDate') ?? 'today';
     const end = block.text('endDate') ?? start;
     const [startDate, endDate] = DateParser.parseDateRange({ startDate: start, endDate: end });
 
-    settings.startDate = startDate;
-    settings.endDate = endDate;
+    const settings: SolarChartSettings = { ...SolarChartDefaultSettings, startDate, endDate, location: this.getLocation(block, ctx) };
 
-    settings.location = this.getLocation(block, ctx);
+    settings.height = block.text('height') || SolarChartDefaultSettings.height;
+    settings.showHeader = parseBoolean(block.raw('showHeader'), SolarChartDefaultSettings.showHeader);
+    settings.showSummary = parseBoolean(block.raw('showSummary'), SolarChartDefaultSettings.showSummary);
+    settings.showLegend = parseBoolean(block.raw('showLegend'), SolarChartDefaultSettings.showLegend);
+    settings.layout = block.text('layout')?.trim().toLowerCase() === 'continuous' ? 'continuous' : SolarChartDefaultSettings.layout;
+
     settings.timezone = block.text('timezone')?.trim() || undefined;
     settings.cachePolicy = parseCacheSetting(block.text('cache'), SolarChartDefaultSettings.cachePolicy);
 
@@ -98,14 +132,14 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
   }
 
   private async getSolarData(settings: SolarChartSettings, ctx: MarkdownPostProcessorContext): Promise<SolarEvent[]> {
-    return this.solarService.getSolarEvents(settings.location!, settings.startDate!, settings.endDate!, {
+    return this.solarService.getSolarEvents(settings.location, settings.startDate, settings.endDate, {
       timezone: settings.timezone,
       origin: { sourcePath: ctx.sourcePath, blockType: 'places-solar-chart' },
       cachePolicy: settings.cachePolicy,
     });
   }
 
-  private async refreshSolarChart(el: HTMLElement, source: string, ctx: MarkdownPostProcessorContext, _forceRefresh: boolean): Promise<void> {
+  private async refreshSolarChart(el: HTMLElement, source: ExtensionBlockInput, ctx: MarkdownPostProcessorContext, _forceRefresh: boolean): Promise<void> {
     const settings = this.parseCodeBlockSettings(source, ctx);
     const solarData = await this.getSolarData(settings, ctx);
 
@@ -149,10 +183,8 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
     return `${hours}h ${minutes}m`;
   }
 
-  private renderSolarChart(el: HTMLElement, solarData: SolarEvent[], settings: SolarChartSettings, ctx: MarkdownPostProcessorContext, source: string): void {
-    this.disposeTrackedCharts(el);
-    _placesDom.emptyElement(el);
-    _placesDom.removeClass(el, 'tide-loading');
+  private renderSolarChart(el: HTMLElement, solarData: SolarEvent[], settings: SolarChartSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
+    this.clearOutput(el);
 
     if (solarData.length === 0) {
       this.renderError(el, { message: 'No solar data available for this date.' });
@@ -160,7 +192,7 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
       return;
     }
 
-    const { latitude, longitude } = settings.location!;
+    const { latitude, longitude } = settings.location;
     const multiDay = solarData.length > 1;
 
     const container = _placesDom.createDiv(el, 'solar-chart-container');
@@ -171,9 +203,7 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
       _placesDom.setText(_placesDom.createElement(headerDiv, 'h4'), 'Sun & daylight');
       const detailsDiv = _placesDom.createDiv(headerDiv, 'tide-station-details');
 
-      if (settings.location) {
-        _placesDom.setText(_placesDom.createSpan(detailsDiv, 'tide-station-distance'), settings.location.name ?? formatDisplayCoordinate(settings.location, 4));
-      }
+      _placesDom.setText(_placesDom.createSpan(detailsDiv, 'tide-station-distance'), settings.location.name ?? formatDisplayCoordinate(settings.location, 4));
 
       const firstDay = this.dayStartOf(solarData[0]);
       const lastDay = this.dayStartOf(solarData[solarData.length - 1]);
@@ -378,40 +408,9 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
           type: 'line',
           data: { datasets },
           plugins: [solarNoonPlugin, dayLinesPlugin],
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: false,
-            interaction: { mode: 'nearest', intersect: false, axis: 'x' },
-            scales: {
-              x: {
-                type: 'linear', min: 0, max: totalMinutes,
-                ticks: { stepSize: MINUTES_PER_DAY, callback: (value) => typeof value === 'number' ? minuteToDate(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : value },
-                grid: { display: true },
-              },
-              y: {
-                type: 'linear', min: yMin, max: yMax, title: { display: true, text: 'Sun altitude' }, ticks: { callback: (value) => `${value}°` },
-              },
-            },
-            plugins: {
-              legend: { display: false },
-              tooltip: {
-                mode: 'nearest', intersect: false, axis: 'x',
-                callbacks: {
-                  title: (items) => items.length ? (minuteToDate(items[0].parsed.x ?? 0)).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true }) : '',
-                  label: (context) => {
-                    const label = context.dataset.label || '';
-                    const altitude = `${Math.round(context.parsed.y ?? 0)}°`;
-
-                    if (label === 'Horizon') return '';
-                    if (label === 'Altitude') return `Altitude: ${altitude}`;
-
-                    return `${label}: ${altitude}`;
-                  },
-                },
-              },
-            },
-          },
+          options: solarChartOptions(yMin, yMax, totalMinutes, MINUTES_PER_DAY,
+            minute => minuteToDate(minute).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+            minute => minuteToDate(minute).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true })),
         });
 
         this.trackChart(blockEl, ctx, chart);
@@ -593,51 +592,7 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
       type: 'line',
       data: { datasets },
       plugins: [solarNoonPlugin, alignSummaryPlugin],
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        interaction: { mode: 'nearest', intersect: false, axis: 'x' },
-        scales: {
-          x: {
-            type: 'linear',
-            min: 0,
-            max: MINUTES_PER_DAY,
-            ticks: {
-              stepSize: 180,
-              callback: (value) => typeof value === 'number' ? this.minutesToTimeString(value) : value,
-            },
-            grid: { display: true },
-          },
-          y: {
-            type: 'linear',
-            min: yMin,
-            max: yMax,
-            title: { display: true, text: 'Sun altitude' },
-            ticks: { callback: (value) => `${value}°` },
-          },
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            mode: 'nearest',
-            intersect: false,
-            axis: 'x',
-            callbacks: {
-              title: (items) => items.length ? this.minutesToTimeString(items[0].parsed.x ?? 0) : '',
-              label: (context) => {
-                const label = context.dataset.label || '';
-                const altitude = `${Math.round(context.parsed.y ?? 0)}°`;
-
-                if (label === 'Horizon') return '';
-                if (label === 'Altitude') return `Altitude: ${altitude}`;
-
-                return `${label}: ${altitude}`;
-              },
-            },
-          },
-        },
-      },
+      options: solarChartOptions(yMin, yMax, MINUTES_PER_DAY, 180, minute => this.minutesToTimeString(minute)),
     });
 
     return chart;

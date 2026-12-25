@@ -1,4 +1,5 @@
 import type {
+  ProviderDefinitionBlockContext,
   ProviderDefinitionCompletionConfig,
   ProviderRefreshContext,
   ProviderRefreshDefinition,
@@ -11,16 +12,16 @@ import type { EnvironmentHost } from './EnvironmentHost';
 import { SolarApiService } from '../api-services/SolarApiService';
 import type { SolarEvent } from '../types';
 import { Coordinate, NamedCoordinate, parseCoordinateList } from "places-shared/geo";
-import { CACHE_PARAMETER_DESCRIPTION, CACHE_VALUE_SUGGESTIONS, CodeBlockReader, DateParser, parseCacheSetting, type CachePolicy } from "places-shared/settings";
+import { CACHE_PARAMETER_DESCRIPTION, CACHE_VALUE_SUGGESTIONS, DateParser, parseCacheSetting, type CachePolicy, type CodeBlockReader } from "places-shared/settings";
 import { roundTo } from "places-shared/utils";
 import { getSunPosition } from './SolarPositionService';
-import { locationString, textColumn, integerColumn, realColumn, parseRequestedTableList } from '../weather/VaultQueryProviderShared';
+import { parseProviderBlock, locationString, textColumn, integerColumn, realColumn, parseRequestedTableList } from '../weather/VaultQueryProviderShared';
 
 const PLACES_SOLAR_PROVIDER_ID = 'places-environment.solar';
 
 const SOLAR_TABLE = 'solar_events';
 const SOLAR_POSITIONS_TABLE = 'solar_positions';
-const SOLAR_DEFINITION_LANGUAGE = 'places-solar-vaultquery';
+export const SOLAR_DEFINITION_LANGUAGE = 'places-solar-vaultquery';
 const SOLAR_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 const SOLAR_TABLE_ALIASES: Record<string, string> = {
@@ -40,7 +41,7 @@ const SOLAR_COMPLETIONS: ProviderDefinitionCompletionConfig = {
     { label: 'timezone', detail: 'Optional IANA timezone override' },
     { label: 'startDate' },
     { label: 'endDate' },
-    { label: 'tables', detail: 'Which tables to fill: events, positions' },
+    { label: 'tables', detail: 'Solar data to include' },
     { label: 'cache', detail: CACHE_PARAMETER_DESCRIPTION },
   ],
   values: {
@@ -48,7 +49,7 @@ const SOLAR_COMPLETIONS: ProviderDefinitionCompletionConfig = {
     tables: [
       { label: 'events', detail: 'Per-day sunrise, sunset and twilight rows' },
       { label: 'positions', detail: 'Hourly sun bearing and altitude rows' },
-      { label: 'events, positions', detail: 'Both tables' },
+      { label: 'events, positions', detail: 'Default · Both tables' },
     ],
   },
 };
@@ -63,29 +64,30 @@ type SolarProviderRequest = {
   cachePolicy: CachePolicy;
 };
 
-export function createPlacesSolarProvider(host: EnvironmentHost, solarService: SolarApiService): VaultQueryTableProvider {
+export function createPlacesSolarProvider(host: EnvironmentHost, solarService: SolarApiService): VaultQueryTableProvider<SolarProviderRequest> {
   return {
     id: PLACES_SOLAR_PROVIDER_ID,
     displayName: 'Places solar',
     tables: [createSolarTableDefinition(), createSolarPositionsTableDefinition()],
     definitionBlock: {
+      noteParameters: true,
       language: SOLAR_DEFINITION_LANGUAGE,
       completions: SOLAR_COMPLETIONS,
-      parse: (source, context) => parseSolarDefinition(source, context.path, host),
+      parse: (source, context) => parseProviderBlock(source, context, { noteText: ['coordinates', 'location', 'startDate', 'endDate', 'timezone', 'name', 'tables', 'cache'], colonText: ['coordinates', 'location'] }, block => parseSolarDefinition(block, context, host)),
     },
     refresh: async context => refreshSolarDefinition(context, solarService),
   };
 }
 
-function parseSolarDefinition(source: string, sourcePath: string, host: EnvironmentHost): ProviderRefreshDefinition {
-  const block = new CodeBlockReader(source, { colonTextKeys: ['coordinates', 'location'] });
+function parseSolarDefinition(block: CodeBlockReader, context: ProviderDefinitionBlockContext, host: EnvironmentHost): ProviderRefreshDefinition<SolarProviderRequest> {
+  const sourcePath = context.path;
   const id = block.text('id')?.trim();
 
   if (!id) {
     throw new Error('places-solar-vaultquery requires an id. Example: id: scranton-pa');
   }
 
-  const locationText = block.text('coordinates') || block.text('location') || host.locationFromNote(sourcePath);
+  const locationText = block.coordinateText('coordinates') || block.coordinateText('location') || host.locationFromNote(sourcePath);
 
   if (!locationText) {
     throw new Error('No location found. Requires coordinates/location in the block or a Location frontmatter property.');
@@ -119,12 +121,8 @@ function parseSolarDefinition(source: string, sourcePath: string, host: Environm
   };
 }
 
-async function refreshSolarDefinition(context: ProviderRefreshContext, solarService: SolarApiService): Promise<ProviderRefreshResult> {
-  const request = context.request as SolarProviderRequest | undefined;
-
-  if (!request?.locations?.length || !request.startDate || !request.endDate) {
-    throw new Error(`Missing solar request for definition: ${context.definitionId}`);
-  }
+async function refreshSolarDefinition(context: ProviderRefreshContext<SolarProviderRequest>, solarService: SolarApiService): Promise<ProviderRefreshResult> {
+  const { request } = context;
 
   const requestedTables = context.requestedTables ?? [SOLAR_TABLE];
   const eventRows: Record<string, ProviderRowValue>[] = [];
@@ -309,6 +307,7 @@ function createSolarPositionsTableDefinition(): ProviderTableDefinition {
     indexes: [
       { name: 'idx_solar_positions_time', columns: ['time'] },
       { name: 'idx_solar_positions_id_hour', columns: ['id', 'hour'] },
+      { name: 'idx_solar_positions_id_time', columns: ['id', 'time'] },
     ],
   };
 }

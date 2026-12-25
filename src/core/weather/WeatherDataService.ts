@@ -1,5 +1,5 @@
 import { DecodedDataCache } from '../services/DecodedDataCache';
-import type { EnvironmentHost, EnvironmentCacheEntry } from '../services/EnvironmentHost';
+import { ENVIRONMENT_BLOCK_SYNTAX, SYNCED_CACHE_KEYS, type EnvironmentHost, type EnvironmentCacheEntry } from '../services/EnvironmentHost';
 import { OpenMeteoApiService, WeatherResponse, WeatherRequest, NamedCoordinate, CellSelection } from './OpenMeteoApiService';
 import { providerExpiresAt } from './VaultQueryProviderShared';
 import { SeasonalApiService, type SeasonalJsonFetcher } from './SeasonalApiService';
@@ -34,16 +34,14 @@ export interface WeatherCodeBlockSettings {
   endTime?: number;     
   startTimeOffset?: number;   
   endTimeOffset?: number;     
-  startHour?: string;   
-  endHour?: string;     
   units: UnitsSystem;
   cachePolicy: CachePolicy;
   forceRefresh?: boolean;   
-  cellSelection?: CellSelection;
+  cellSelection: CellSelection;
   showSunriseSunset?: boolean;
   height: string;
   width: string;
-  days?: number;
+  days: number;
 }
 
 export const WeatherCodeBlockDefaultSettings = {
@@ -122,13 +120,13 @@ export class WeatherDataService {
     return endDate > maxForecastDate;
   }
 
-  parseCodeBlockSettings(source: string, ctx: WeatherBlockContext): WeatherCodeBlockSettings {
-    const block = new CodeBlockReader(source, { colonTextKeys: ['coordinates', 'location'] });
+  parseCodeBlockSettings(source: string | CodeBlockReader, ctx: WeatherBlockContext): WeatherCodeBlockSettings {
+    const block = typeof source === 'string' ? new CodeBlockReader(source, ENVIRONMENT_BLOCK_SYNTAX) : source;
     const defaults = WeatherCodeBlockDefaultSettings;
 
     const days = parseIntWithBounds(block.raw('days'), defaults.days, 1, 16);
 
-    const locationString = block.text('coordinates') || block.text('location') || this.plugin.locationFromNote(ctx.sourcePath);
+    const locationString = block.coordinateText('coordinates') || block.coordinateText('location') || this.plugin.locationFromNote(ctx.sourcePath);
 
     if (!locationString) {
       throw new Error('No location found. Requires "coordinates: lat, lon" in the code block or a Location frontmatter property.');
@@ -237,14 +235,9 @@ export class WeatherDataService {
       daily: settings.daily || [],
       startDate: settings.startDate ? DateParser.formatDateISO(settings.startDate) : null,
       endDate: settings.endDate ? DateParser.formatDateISO(settings.endDate) : null,
-      startHour: settings.startHour || null,
-      endHour: settings.endHour || null,
-      forecastDays: Math.min(Math.max(settings.days || 7, 1), 16),
-      pastDays: 0,   
-      pastMinutely15: 0,
-      forecastMinutely15: 0,
+      forecastDays: settings.days,
       units: settings.units,
-      cellSelection: settings.cellSelection || 'land',
+      cellSelection: settings.cellSelection,
       origin: { ...(settings.sourcePath ? { sourcePath: settings.sourcePath } : {}), blockType: 'weather' },
     };
   }
@@ -372,15 +365,7 @@ export class WeatherDataService {
   }
 
   async getHourlyForecast(settings: WeatherCodeBlockSettings): Promise<WeatherData> {
-    const hourlySettings = {
-      ...settings,
-      current: undefined,
-      minutely15: settings.minutely15,
-      hourly: settings.hourly || ['temperature_2m', 'precipitation', 'weather_code'],
-      daily: undefined
-    };
-
-    return this.getWeatherData(hourlySettings);
+    return this.getWeatherData({ ...settings, current: undefined, daily: undefined });
   }
 
   private generateCacheKey(settings: WeatherCodeBlockSettings): string {
@@ -396,18 +381,13 @@ export class WeatherDataService {
       ...(settings.daily || []).map(v => `d:${v}`)
     ].sort().join(',');
 
-    const hourFilter = settings.startHour || settings.endHour
-      ? `${settings.startHour || ''}~${settings.endHour || ''}`
-      : null;
-
     return buildCacheKey(
-      'weather',
+      SYNCED_CACHE_KEYS.weather,
       coordsKey,
       `${startDate}-${endDate}`,
       variables,
       settings.units,
-      `d${settings.days || 7}`,
-      hourFilter
+      `d${settings.days}`
     );
   }
 
@@ -428,7 +408,7 @@ export class WeatherDataService {
           ...Object.fromEntries(
             Object.entries(resp.minutely15)
               .filter(([k]) => k !== 'time')
-              .map(([k, v]) => [k, (v as (number | null)[]).map(n => n !== null ? Math.round(n * 100) / 100 : null)])
+              .map(([k, v]) => [k, v.map(n => typeof n === 'number' ? Math.round(n * 100) / 100 : null)])
           )
         } : undefined,
         hr: resp.hourly ? {
@@ -436,7 +416,7 @@ export class WeatherDataService {
           ...Object.fromEntries(
             Object.entries(resp.hourly)
               .filter(([k]) => k !== 'time')
-              .map(([k, v]) => [k, (v as (number | null)[]).map(n => n !== null ? Math.round(n * 100) / 100 : null)])
+              .map(([k, v]) => [k, v.map(n => typeof n === 'number' ? Math.round(n * 100) / 100 : null)])
           )
         } : undefined,
         dy: resp.daily ? {

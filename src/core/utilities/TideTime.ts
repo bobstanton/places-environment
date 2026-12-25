@@ -1,12 +1,7 @@
+import type { TidePrediction } from '../api-services/NoaaApiService';
 import type { TideData, TidePoint } from '../types';
 
 // NOAA prediction times are station-local wall-clock strings, not instants.
-
-export interface TidePredictionPoint {
-  t: string;
-  v: string;
-  type?: 'H' | 'L';
-}
 
 export interface TimedTidePoint {
   timestamp: number;
@@ -55,7 +50,7 @@ export function stationWallClockString(utcEpochMs: number, stationUtcOffsetMs: n
   return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())} ${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}`;
 }
 
-export function computeStationUtcOffsetMs(localExtrema: TidePredictionPoint[], gmtExtrema: TidePredictionPoint[]): number | undefined {
+export function computeStationUtcOffsetMs(localExtrema: TidePrediction[], gmtExtrema: TidePrediction[]): number | undefined {
   const local = localExtrema[0];
   const gmt = gmtExtrema.find(candidate => candidate.type === local?.type && candidate.v === local?.v) ?? gmtExtrema[0];
 
@@ -66,8 +61,8 @@ export function computeStationUtcOffsetMs(localExtrema: TidePredictionPoint[], g
   return Number.isFinite(offset) ? offset : undefined;
 }
 
-export function synthesizeHourlyFromExtremes(extrema: TidePredictionPoint[]): TidePredictionPoint[] {
-  const result: TidePredictionPoint[] = [];
+export function synthesizeHourlyFromExtremes(extrema: TidePrediction[]): TidePrediction[] {
+  const result: TidePrediction[] = [];
   const HOUR_MS = 60 * 60 * 1000;
 
   for (let i = 0; i < extrema.length - 1; i++) {
@@ -96,14 +91,4 @@ export function synthesizeHourlyFromExtremes(extrema: TidePredictionPoint[]): Ti
   }
 
   return result;
-}
-
-export function normalizeTideStationType(raw: string | undefined): 'R' | 'S' | undefined {
-  const value = raw?.trim().toLowerCase();
-
-  if (!value) return undefined;
-  if (value === 'r' || value.includes('reference') || value.includes('harmonic')) return 'R';
-  if (value === 's' || value.includes('subordinate')) return 'S';
-
-  return undefined;
 }

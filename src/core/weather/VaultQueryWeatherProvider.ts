@@ -1,12 +1,14 @@
-import { weatherVariableDetail } from './WeatherVariableDetails';
-import { CACHE_VALUE_SUGGESTIONS, CodeBlockReader } from "places-shared/settings";
-import { locationString, textColumn, integerColumn, realColumn, parseRequestedTableList, refreshesFromSource, sharedValueCompletions } from './VaultQueryProviderShared';
+import { weatherVariableDetail, CELL_SELECTION_DETAILS } from './WeatherVariableDetails';
+import { VALUE_DETAILS, CACHE_VALUE_SUGGESTIONS, type CodeBlockReader } from "places-shared/settings";
+import { parseProviderBlock, locationString, textColumn, integerColumn, realColumn, parseRequestedTableList, refreshesFromSource, sharedValueCompletions } from './VaultQueryProviderShared';
 import type {
+  ProviderDefinitionBlockContext,
   ProviderDefinitionCompletionConfig,
   ProviderRefreshContext,
   ProviderRefreshDefinition,
   ProviderRefreshResult,
   ProviderRowValue,
+  ProviderIndexDefinition,
   ProviderTableDefinition,
   VaultQueryTableProvider,
 } from 'vaultquery/provider-types';
@@ -17,7 +19,7 @@ const PLACES_WEATHER_PROVIDER_ID = 'places-environment.weather';
 
 const DAILY_TABLE = 'weather_daily';
 const HOURLY_TABLE = 'weather_hourly';
-const WEATHER_DEFINITION_LANGUAGE = 'places-weather-vaultquery';
+export const WEATHER_DEFINITION_LANGUAGE = 'places-weather-vaultquery';
 const DAILY_STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 const HOURLY_STALE_AFTER_MS = 60 * 60 * 1000;
 
@@ -60,7 +62,7 @@ const WEATHER_COMPLETIONS: ProviderDefinitionCompletionConfig = {
   ],
   values: {
     tables: [
-      { label: 'daily', detail: 'Populate weather_daily' },
+      { label: 'daily', detail: 'Default unless only hourly fields are requested · Populate weather_daily' },
       { label: 'hourly', detail: 'Populate weather_hourly' },
     ],
     daily: [
@@ -98,9 +100,9 @@ const WEATHER_COMPLETIONS: ProviderDefinitionCompletionConfig = {
       'wind_direction_10m',
       'wind_gusts_10m',
     ].map(label => ({ label, detail: weatherVariableDetail(label) })),
-    units: sharedValueCompletions('units'),
+    units: sharedValueCompletions(VALUE_DETAILS.units),
     cache: CACHE_VALUE_SUGGESTIONS.map(suggestion => ({ label: suggestion.value, detail: suggestion.detail })),
-    cellselection: sharedValueCompletions('cellSelection'),
+    cellselection: sharedValueCompletions(CELL_SELECTION_DETAILS, 'land'),
   },
   multiValueKeys: ['daily', 'hourly', 'tables'],
 };
@@ -115,29 +117,30 @@ type WeatherSeries = {
   [variable: string]: Date[] | (Date | number | null)[] | undefined;
 };
 
-export function createPlacesWeatherProvider(weatherDataService: WeatherDataService): VaultQueryTableProvider {
+export function createPlacesWeatherProvider(weatherDataService: WeatherDataService): VaultQueryTableProvider<WeatherProviderRequest> {
   return {
     id: PLACES_WEATHER_PROVIDER_ID,
     displayName: 'Places weather',
     tables: [createDailyTableDefinition(), createHourlyTableDefinition()],
     definitionBlock: {
+      noteParameters: true,
       language: WEATHER_DEFINITION_LANGUAGE,
       completions: WEATHER_COMPLETIONS,
-      parse: (source, context) => parseWeatherDefinition(source, context.path, weatherDataService),
+      parse: (source, context) => parseProviderBlock(source, context, { noteText: ['coordinates', 'location', 'startDate', 'endDate', 'days', 'startTime', 'endTime', 'units', 'name', 'tables', 'cache', 'daily', 'hourly', 'cellSelection'], colonText: ['coordinates', 'location'] }, block => parseWeatherDefinition(block, context, weatherDataService)),
     },
     refresh: async context => refreshWeatherDefinition(context, weatherDataService),
   };
 }
 
-function parseWeatherDefinition(source: string, sourcePath: string, weatherDataService: WeatherDataService): ProviderRefreshDefinition {
-  const block = new CodeBlockReader(source, { colonTextKeys: ['coordinates', 'location'] });
+function parseWeatherDefinition(block: CodeBlockReader, context: ProviderDefinitionBlockContext, weatherDataService: WeatherDataService): ProviderRefreshDefinition<WeatherProviderRequest> {
+  const sourcePath = context.path;
   const id = block.text('id')?.trim();
 
   if (!id) {
     throw new Error('places-weather-vaultquery requires an id. Example: id: scranton-pa');
   }
 
-  const settings = weatherDataService.parseCodeBlockSettings(source, { sourcePath });
+  const settings = weatherDataService.parseCodeBlockSettings(block, { sourcePath });
   const requestedTables = parseRequestedTables(block.textList('tables').join(','), settings);
 
   if (requestedTables.includes(DAILY_TABLE) && !settings.daily?.length) {
@@ -169,12 +172,8 @@ function parseWeatherDefinition(source: string, sourcePath: string, weatherDataS
   };
 }
 
-async function refreshWeatherDefinition(context: ProviderRefreshContext, weatherDataService: WeatherDataService): Promise<ProviderRefreshResult> {
-  const request = context.request as WeatherProviderRequest | undefined;
-
-  if (!request?.settings) {
-    throw new Error(`Missing weather request for definition: ${context.definitionId}`);
-  }
+async function refreshWeatherDefinition(context: ProviderRefreshContext<WeatherProviderRequest>, weatherDataService: WeatherDataService): Promise<ProviderRefreshResult> {
+  const { request } = context;
 
 		const settings = refreshesFromSource(context) ? { ...request.settings, forceRefresh: true } : request.settings;
 		const weatherData = await weatherDataService.getWeatherData(settings);
@@ -435,11 +434,7 @@ function baseWeatherSummaryParts(weatherCode: number | null): string[] {
   return weatherCode === null ? [] : [getWeatherDescription(weatherCode)];
 }
 
-function appendPrecipitationSummary(parts: string[], options: {
-  amount: number | null;
-  probability: number | null;
-  units: WeatherCodeBlockSettings['units'];
-}): void {
+function appendPrecipitationSummary(parts: string[], options: { amount: number | null; probability: number | null; units: WeatherCodeBlockSettings['units'] }): void {
   const amount = options.amount ?? 0;
   const probability = options.probability ?? 0;
   const hasAmount = amount > 0;
@@ -526,7 +521,9 @@ export function weatherTableDefinitions(): ProviderTableDefinition[] {
   return [createDailyTableDefinition(), createHourlyTableDefinition()];
 }
 
-function createDailyTableDefinition(): ProviderTableDefinition {
+type WeatherTable = ProviderTableDefinition & { retiredIndexes: ProviderIndexDefinition[] };
+
+function createDailyTableDefinition(): WeatherTable {
   return {
     name: DAILY_TABLE,
     description: 'Daily weather data populated by Places Environment weather definitions.',
@@ -566,12 +563,14 @@ function createDailyTableDefinition(): ProviderTableDefinition {
     indexes: [
       { name: 'idx_weather_daily_date', columns: ['date'] },
       { name: 'idx_weather_daily_id_date', columns: ['id', 'date'] },
+    ],
+    retiredIndexes: [
       { name: 'idx_weather_daily_id_location_date', columns: ['id', 'latitude', 'longitude', 'date'] },
     ],
   };
 }
 
-function createHourlyTableDefinition(): ProviderTableDefinition {
+function createHourlyTableDefinition(): WeatherTable {
   return {
     name: HOURLY_TABLE,
     description: 'Hourly weather data populated by Places Environment weather definitions.',
@@ -614,6 +613,9 @@ function createHourlyTableDefinition(): ProviderTableDefinition {
     indexes: [
       { name: 'idx_weather_hourly_date', columns: ['date'] },
       { name: 'idx_weather_hourly_id_time', columns: ['id', 'time'] },
+      { name: 'idx_weather_hourly_time', columns: ['time'] },
+    ],
+    retiredIndexes: [
       { name: 'idx_weather_hourly_id_location_time', columns: ['id', 'latitude', 'longitude', 'time'] },
     ],
   };

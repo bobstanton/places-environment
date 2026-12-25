@@ -1,20 +1,19 @@
+import type { BlockRenderContext } from 'places-shared/ui';
 import { DecodedDataCache } from './DecodedDataCache';
  
-import type { BlockContext, EnvironmentHost } from './EnvironmentHost';
+import { ENVIRONMENT_BLOCK_SYNTAX, SYNCED_CACHE_KEYS, type EnvironmentHost } from './EnvironmentHost';
 import { TideCodeBlockSettings, TideCodeBlockDefaultSettings, TideData, TideStation } from '../types';
-import { CoopsStation, NoaaApiService, TidePrediction } from '../api-services/NoaaApiService';
+import { CoopsStation, NoaaApiService, parseNoaaDatum, type NoaaDatum, type TidePrediction } from '../api-services/NoaaApiService';
 import { SolarApiService } from '../api-services/SolarApiService';
-import { classifyLunarTideTendency, TideDescriptionService } from './TideDescriptionService';
+import { TideDescriptionService } from './TideDescriptionService';
 import { UnitsSystem } from "places-shared/units";
 import { Coordinate, DistanceCalculator } from "places-shared/geo";
 import { CodeBlockReader, cachePolicyRetention, describeCachePolicy, isCacheEntryStale, parseBoolean, parseCacheSetting, parseEnumWithDefault, parseIntWithBounds, DateParser, parseCoordinateList } from "places-shared/settings";
 import { providerExpiresAt } from '../weather/VaultQueryProviderShared';
-import { logger, getErrorMessage } from "places-shared/utils";
+import { formatCoordinate, logger, getErrorMessage } from "places-shared/utils";
 import { processBatches } from '../utilities/BatchProcessing';
-import { computeStationUtcOffsetMs, getTideTimeline, normalizeTideStationType, parseNaiveTimestamp, stationWallClockString, synthesizeHourlyFromExtremes } from '../utilities/TideTime';
+import { computeStationUtcOffsetMs, getTideTimeline, parseNaiveTimestamp, stationWallClockString, synthesizeHourlyFromExtremes } from '../utilities/TideTime';
 
-const MAX_TIDE_LOCATIONS = 10;
-const MAX_TIDE_STATIONS = 10;
 const TIDE_BATCH_SIZE = 3;
 const TIDE_BATCH_DELAY_MS = 150;
 const TIDE_DEFAULT_MAX_AGE_MS = Infinity;
@@ -33,15 +32,15 @@ interface CompressedTideSolarEvent {
   dl: number;
   ctb: string;
   cte: string;
-  ntb?: string;
-  nte?: string;
-  atb?: string;
-  ate?: string;
+  ntb: string;
+  nte: string;
+  atb: string;
+  ate: string;
 }
 
 interface CompressedTideDescription {
   d: string;
-  lt?: 'Neap' | 'Intermediate' | 'Spring';
+  lt: 'Neap' | 'Intermediate' | 'Spring';
   tr: number;
   desc: string;
   mp: { p: number; n: string; e: string; i: number };
@@ -56,8 +55,7 @@ interface CompressedTideData {
     d?: number;
     st: string;
     ty?: 'R' | 'S';
-    cap?: TideStation['capabilities'];
-    ds?: string[];
+    ds: string[];
   };
   d: string;
   u: TideData['units'];
@@ -80,15 +78,11 @@ function parseMaxStations(value: string | undefined, defaultValue: number): numb
 
   const parsed = Number(value.trim());
 
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_TIDE_STATIONS) {
-    throw new Error(`maxStations must be an integer from 1 to ${MAX_TIDE_STATIONS}.`);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error('maxStations must be a positive integer.');
   }
 
   return parsed;
-}
-
-function normalizeStationType(station: CoopsStation): TideStation['type'] {
-  return normalizeTideStationType(station.type);
 }
 
 export class TideDataService {
@@ -107,8 +101,8 @@ export class TideDataService {
     this.host = host;
   }
 
-  parseCodeBlockSettings(source: string, ctx: BlockContext): TideCodeBlockSettings {
-    const block = new CodeBlockReader(source, { colonTextKeys: ['location'] });
+  parseCodeBlockSettings(source: string | CodeBlockReader, ctx: BlockRenderContext): TideCodeBlockSettings {
+    const block = typeof source === 'string' ? new CodeBlockReader(source, ENVIRONMENT_BLOCK_SYNTAX) : source;
     const defaults = TideCodeBlockDefaultSettings;
     const days = parseIntWithBounds(block.raw('days'), defaults.days, 1, 16);
 
@@ -117,7 +111,7 @@ export class TideDataService {
       endDate: block.text('endDate') ?? DateParser.relativeEndDateForCalendarDays(days)
     });
 
-    const locationString = block.text('location') ?? this.host.locationFromNote(ctx.sourcePath);
+    const locationString = block.coordinateText('location') ?? this.host.locationFromNote(ctx.sourcePath);
     const stations = block.textList('station').flatMap(parseSemicolonList);
     const stationIds = block.textList('stationId').flatMap(parseSemicolonList);
     const station = stations[0];
@@ -127,22 +121,10 @@ export class TideDataService {
       throw new Error('No tide source found. Specify location, station, stationId, or add Location property to frontmatter.');
     }
 
-    const parsedLocations = locationString ? parseCoordinateList(locationString) : [];
-
-    if (parsedLocations.length > MAX_TIDE_LOCATIONS) {
-      throw new Error(`Tide VaultQuery definitions support up to ${MAX_TIDE_LOCATIONS} locations.`);
-    }
-
-    const locations = parsedLocations;
+    const locations = locationString ? parseCoordinateList(locationString) : [];
 
     if (locationString && locations.length === 0) {
       throw new Error('Invalid location format. Expected "latitude, longitude" or multiple locations separated by semicolons.');
-    }
-
-    const totalSources = locations.length + stationIds.length + stations.length;
-
-    if (totalSources > MAX_TIDE_LOCATIONS) {
-      throw new Error(`Tide VaultQuery definitions support up to ${MAX_TIDE_LOCATIONS} total locations, station IDs, and station names.`);
     }
 
     const cachePolicy = parseCacheSetting(block.text('cache'), defaults.cachePolicy);
@@ -159,7 +141,7 @@ export class TideDataService {
       days,
       startDate,
       endDate,
-      datum: block.text('datum') ?? defaults.datum,
+      datum: parseNoaaDatum(block.text('datum') ?? defaults.datum),
       units: parseEnumWithDefault(block.raw('units'), ['imperial', 'metric'] as const, this.host.getDefaultUnits()),
       height: block.text('height') ?? defaults.height,
       showStation: parseBoolean(block.raw('showStation'), defaults.showStation),
@@ -226,25 +208,20 @@ export class TideDataService {
     const locations = settings.locations?.length ? settings.locations : settings.location ? [settings.location] : [];
 
     for (const location of locations) {
-      if (requests.length >= MAX_TIDE_STATIONS) break;
-      const perLocation = Math.min(settings.maxStations, MAX_TIDE_STATIONS - requests.length);
-
-      const stations = perLocation > 1
-        ? await this.noaaService.findNearbyTideStations(location.longitude, location.latitude, perLocation, { sourcePath: settings.sourcePath, blockType: 'tide' })
+      const stations = settings.maxStations > 1
+        ? await this.noaaService.findNearbyTideStations(location, settings.maxStations, { sourcePath: settings.sourcePath, blockType: 'tide' })
         : [await this.resolveStation({ ...settings, location, locations: [location], station: undefined, stations: undefined, stationId: undefined, stationIds: undefined })];
 
-      if (stations.length === 0 || stations[0] === undefined) {
+      if (stations.length === 0) {
         throw new Error('No tide station found near the specified location');
       }
 
       for (const station of stations) {
-        if (!station) continue;
         requests.push({
           settings: { ...settings, location, locations: [location], station: undefined, stations: undefined, stationId: undefined, stationIds: undefined },
           sourceLocation: location,
           station,
         });
-        if (requests.length >= MAX_TIDE_STATIONS) break;
       }
     }
 
@@ -257,7 +234,7 @@ export class TideDataService {
       : settings.station
         ? `name:${settings.station.trim().toLowerCase()}`
         : settings.location
-          ? `location:${settings.location.latitude.toFixed(5)},${settings.location.longitude.toFixed(5)}`
+          ? `location:${formatCoordinate(settings.location.latitude, settings.location.longitude, 5)}`
           : 'missing';
     const cached = this.resolvedStations.get(key);
 
@@ -311,7 +288,7 @@ export class TideDataService {
       latitude: settings.location.latitude,
       longitude: settings.location.longitude,
     });
-    const station = await this.noaaService.findNearestTideStation(settings.location.longitude, settings.location.latitude, origin);
+    const station = await this.noaaService.findNearestTideStation(settings.location, origin);
 
     if (!station) {
       throw new Error('No tide station found near the specified location');
@@ -403,17 +380,17 @@ export class TideDataService {
       startDate,
       endDate,
     });
-    const isSubordinate = normalizeStationType(station) === 'S';
+    const isSubordinate = station.type === 'S';
     const origin = { ...(settings.sourcePath ? { sourcePath: settings.sourcePath } : {}), blockType: 'tide' };
+    const predictionOptions = { datum: settings.datum, units: settings.units === 'imperial' ? 'english' : 'metric', origin } as const;
     const [hourlyPredictions, extrema, gmtExtrema] = await Promise.all([
-      isSubordinate ? Promise.resolve([] as TidePrediction[]) : this.noaaService.getTidePredictions(station.id, startDate, endDate, { interval: 'h', origin }),
-      this.noaaService.getTidePredictions(station.id, startDate, endDate, { interval: 'hilo', origin }),
-      this.noaaService.getTidePredictions(station.id, startDate, endDate, { interval: 'hilo', timeZone: 'gmt', origin })
+      isSubordinate ? Promise.resolve([] as TidePrediction[]) : this.noaaService.getTidePredictions(station.id, startDate, endDate, { ...predictionOptions, interval: 'h' }),
+      this.noaaService.getTidePredictions(station.id, startDate, endDate, { ...predictionOptions, interval: 'hilo' }),
+      this.noaaService.getTidePredictions(station.id, startDate, endDate, { ...predictionOptions, interval: 'hilo', timeZone: 'gmt' })
     ]);
     const predictions = hourlyPredictions.length > 0 ? hourlyPredictions : synthesizeHourlyFromExtremes(extrema);
     const stationUtcOffsetMs = computeStationUtcOffsetMs(extrema, gmtExtrema);
 
-    const capabilities = this.noaaService.getStationCapabilities(station);
     const supportedDatums = await this.noaaService.getSupportedDatums(station.id, origin).catch((error) => {
       logger.scope('Tides').debug('[TideDataService] datum metadata unavailable', { stationId: station.id, error: getErrorMessage(error) });
 
@@ -426,9 +403,8 @@ export class TideDataService {
       lat: station.lat,
       lon: station.lon,
       provider: 'NOAA',
-      type: normalizeStationType(station),
+      type: station.type,
       state: station.state,
-      capabilities,
       datum_supported: supportedDatums,
       distance_km: sourceLocation
         ? DistanceCalculator.haversineDistance(sourceLocation.latitude, sourceLocation.longitude, station.lat, station.lon)
@@ -447,13 +423,13 @@ export class TideDataService {
         datum: settings.datum,
         units: settings.units === 'imperial' ? 'ft' : 'm'
       })),
-      hilo: extrema.map(e => ({
+      hilo: extrema.flatMap(e => e.type === undefined ? [] : [{
         timestamp_local: e.t,
-        type: e.type as 'H' | 'L',
+        type: e.type,
         height: parseFloat(e.v),
         datum: settings.datum,
         units: settings.units === 'imperial' ? 'ft' : 'm'
-      })),
+      }]),
       metadata: {
         requestDate: new Date().toISOString(),
         startDate: DateParser.formatDateISO(settings.startDate!),
@@ -520,12 +496,12 @@ export class TideDataService {
     return tideData;
   }
 
-  private generateCacheKey(stationId: string, location: Coordinate | undefined, startDate: Date, endDate: Date, datum: string, units: UnitsSystem): string {
-    const locationKey = location ? `${location.latitude.toFixed(6)},${location.longitude.toFixed(6)}` : 'station';
+  private generateCacheKey(stationId: string, location: Coordinate | undefined, startDate: Date, endDate: Date, datum: NoaaDatum, units: UnitsSystem): string {
+    const locationKey = location ? formatCoordinate(location.latitude, location.longitude, 6) : 'station';
     const start = DateParser.formatDateISO(startDate);
     const end = DateParser.formatDateISO(endDate);
     
-    return `v3:${stationId}:${locationKey}:${start}-${end}:${datum}-${units}`;
+    return `${SYNCED_CACHE_KEYS.tides}:${stationId}:${locationKey}:${start}-${end}:${datum}-${units}`;
   }
 
   private decodedCache = new DecodedDataCache<TideData>(data => this.decompressTideData(data as CompressedTideData));
@@ -555,7 +531,6 @@ export class TideDataService {
         d: tideData.station.distance_km,
         st: tideData.station.state,
         ty: tideData.station.type,
-        cap: tideData.station.capabilities,
         ds: tideData.station.datum_supported
       },
       d: tideData.datum,
@@ -627,8 +602,7 @@ export class TideDataService {
         provider: "NOAA",
         state: compressed.s.st,
         type: compressed.s.ty,
-        capabilities: compressed.s.cap ?? { predictions: true, hourly: true },
-        datum_supported: compressed.s.ds ?? ["MLLW", "MHHW", "MTL", "MSL"]
+        datum_supported: compressed.s.ds
       },
       datum: compressed.d,
       units: compressed.u,
@@ -658,17 +632,17 @@ export class TideDataService {
 
     if (compressed.sol) {
       tideData.solar = compressed.sol.map(s => ({
-        date: s.d ?? s.sr?.split(' ')[0] ?? '',
+        date: s.d,
         sunrise: s.sr,
         sunset: s.ss,
         solar_noon: s.sn,
         day_length: s.dl,
         civil_twilight_begin: s.ctb,
         civil_twilight_end: s.cte,
-        nautical_twilight_begin: s.ntb ?? s.ctb,
-        nautical_twilight_end: s.nte ?? s.cte,
-        astronomical_twilight_begin: s.atb ?? s.ctb,
-        astronomical_twilight_end: s.ate ?? s.cte
+        nautical_twilight_begin: s.ntb,
+        nautical_twilight_end: s.nte,
+        astronomical_twilight_begin: s.atb,
+        astronomical_twilight_end: s.ate
       }));
 
       tideData.solarByDate = new Map(
@@ -679,9 +653,9 @@ export class TideDataService {
     if (compressed.desc) {
       tideData.tideDescriptions = compressed.desc.map(d => ({
         date: d.d,
-        lunarTideTendency: d.lt ?? classifyLunarTideTendency(d.mp.p),
+        lunarTideTendency: d.lt,
         tidalRange: d.tr,
-        description: `${Number(d.tr).toFixed(1)} ${tideData.units} observed range. ${d.mp.e} ${d.mp.n} (${d.mp.i}% illuminated); ${(d.lt ?? classifyLunarTideTendency(d.mp.p)).toLowerCase()}-tide lunar tendency. Local bathymetry, weather, and station corrections determine actual heights and currents.`,
+        description: d.desc,
         moonPhase: {
           phase: d.mp.p,
           phaseName: d.mp.n,

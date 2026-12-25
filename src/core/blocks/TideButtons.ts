@@ -1,6 +1,8 @@
+import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
-import type { TideCodeBlockSettings, TideData, TideDataService } from 'places-environment/core';
+import type { TideCodeBlockSettings, TideData } from '../types';
+import type { TideDataService } from '../services/TideDataService';
 import { copyToClipboard } from "places-shared/utils";
 import { createFloatingCopyButton } from "places-shared/ui";
 import { buildTideMarkdown } from '../utilities/TideTableData';
@@ -14,7 +16,7 @@ export function createTideButtons(options: {
   settings: TideCodeBlockSettings;
   service: TideDataService;
   ctx: MarkdownPostProcessorContext;
-  source: string;
+  source: ExtensionBlockInput;
   label: string;
   addRefreshButton: (el: HTMLElement, options: RefreshButtonOptions) => HTMLElement;
   render: (data: TideData, settings: TideCodeBlockSettings) => void;
@@ -34,7 +36,7 @@ export function createTideButtons(options: {
     ctx,
     source,
     onRefresh: async () => {
-      const refreshedSettings = service.parseCodeBlockSettings(source, ctx);
+      const refreshedSettings = service.parseCodeBlockSettings(source.settings, ctx);
 
       refreshedSettings.forceRefresh = true;
       const refreshedData = await service.getTideData(refreshedSettings);

@@ -1,3 +1,4 @@
+import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
 import { renderFreshnessIndicator } from './FreshnessIndicator';
@@ -5,10 +6,12 @@ import { Chart, LineController, LineElement, PointElement, LinearScale, TimeScal
 import 'chartjs-adapter-date-fns';
 import { BaseEnvironmentProcessor } from './BaseEnvironmentProcessor';
 import type { EnvironmentPluginHost } from './EnvironmentPluginHost';
-import { WeatherDataService, WeatherCodeBlockSettings, WeatherCodeBlockDefaultSettings, WeatherData } from 'places-environment/core';
+import { WeatherDataService, WeatherCodeBlockSettings, WeatherCodeBlockDefaultSettings, WeatherData } from '../weather/WeatherDataService';
 import { getHourInTimezone, getMinuteInTimezone, formatWeekday, formatMonthDay } from '../utilities/DateTimeUtilities';
 import { renderSettingsTraceIfRequested } from './SettingsDebugTrace';
 import { formatDisplayCoordinate } from "places-shared/utils";
+import { appendOpenMeteoAttribution } from './WeatherAttribution';
+import { numberSeries } from '../weather/WeatherSeries';
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, TimeScale, Filler, Legend, Tooltip);
 
@@ -43,20 +46,18 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
     this.weatherDataService = weatherDataService;
   }
 
-  async processCodeBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
+  async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
     await this.renderCodeBlock(source, el, ctx, {
-      loadingClass: 'weather-chart-loading',
-      loadingText: 'Loading weather data...',
       errorMessage: 'Failed to load weather data',
       refreshLabel: 'Refresh weather chart',
       render: async (forceRefresh) => {
-        const settings = this.weatherDataService.parseCodeBlockSettings(source, ctx);
+        const settings = this.weatherDataService.parseCodeBlockSettings(source.settings, ctx);
 
         settings.forceRefresh = forceRefresh;
+        if (!settings.hourly?.length && !settings.minutely15?.length) settings.hourly = ['temperature_2m'];
         const weatherData = await this.weatherDataService.getHourlyForecast(settings);
 
-        _placesDom.emptyElement(el);
-        _placesDom.removeClass(el, 'weather-chart-loading');
+        this.clearOutput(el);
         const container = _placesDom.createDiv(el, 'weather-chart-wrapper');
 
         this.renderWeatherChart(container, weatherData, settings, ctx, source);
@@ -68,9 +69,8 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
     });
   }
 
-  private renderWeatherChart(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: string): void {
-    this.disposeTrackedCharts(el);
-    _placesDom.emptyElement(el);
+  private renderWeatherChart(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
+    this.clearOutput(el);
     _placesDom.addClass(el, 'weather-chart-container');
 
     const chartContainer = _placesDom.createDiv(el, 'weather-chart-wrapper');
@@ -91,13 +91,8 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
     this.trackChart(el, ctx, new Chart<'line', WeatherChartPoint[]>(canvasContext, chartConfig));
 
     const attribution = _placesDom.createDiv(el, 'weather-attribution');
-    const link = _placesDom.createElement(attribution, 'a', {
-      href: 'https://open-meteo.com/',
-      text: 'Weather data by Open-Meteo.com'
-    });
 
-    _placesDom.setAttribute(link, 'target', '_blank');
-    _placesDom.setAttribute(link, 'rel', 'noopener noreferrer');
+    appendOpenMeteoAttribution(attribution);
 
     this.addRefreshButton(el, ctx, source, settings);
   }
@@ -343,7 +338,7 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
     const times = options.source.time;
 
     for (const variable of options.variables) {
-      const values = options.source[variable] as (number | null)[];
+      const values = numberSeries(options.source, variable);
 
       if (!values) continue;
 
@@ -485,11 +480,9 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
     return this.formatVariableName(firstVar);
   }
 
-  private addRefreshButton(el: HTMLElement, ctx: MarkdownPostProcessorContext, source: string, settings: WeatherCodeBlockSettings): void {
+  private addRefreshButton(el: HTMLElement, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput, settings: WeatherCodeBlockSettings): void {
     this.addFloatingRefreshButton(el, {
       label: 'Refresh weather chart',
-      loadingClass: 'weather-chart-loading',
-      loadingText: 'Loading weather data...',
       ctx,
       source,
       onRefresh: async () => {

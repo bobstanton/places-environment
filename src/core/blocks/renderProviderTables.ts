@@ -1,6 +1,8 @@
 import * as _placesDom from 'places-shared/utils';
 import type { ProviderTableDefinition } from 'vaultquery/provider-types';
-import { weatherTableDefinitions, tideTableDefinitions, solarTableDefinitions } from 'places-environment/core';
+import { weatherTableDefinitions } from '../weather/VaultQueryWeatherProvider';
+import { tideTableDefinitions } from '../services/VaultQueryTideProvider';
+import { solarTableDefinitions } from '../services/VaultQuerySolarProvider';
 
 export function renderProviderTables(container: HTMLElement): void {
   const definitions: ProviderTableDefinition[] = [...weatherTableDefinitions(), ...tideTableDefinitions(), ...solarTableDefinitions()];
