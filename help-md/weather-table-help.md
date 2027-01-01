@@ -58,7 +58,7 @@ days: 7
 | `temp`        | Temperature                                    |
 | `feels_like`  | Apparent temperature                           |
 | `precip_prob` | Precipitation probability %                    |
-| `precip_type` | Precipitation type (Rain, Snow, Drizzle, etc.) |
+| `precip_type` | Precipitation type (rain, snow, drizzle, etc.) |
 | `precip_amt`  | Precipitation amount                           |
 | `wind`        | Wind speed                                     |
 | `wind_gusts`  | Wind gusts                                     |
@@ -81,7 +81,7 @@ days: 7
 | `low`         | Low temperature                                |
 | `high_low`    | Combined high/low                              |
 | `precip_prob` | Precipitation probability %                    |
-| `precip_type` | Precipitation type (Rain, Snow, Drizzle, etc.) |
+| `precip_type` | Precipitation type (rain, snow, drizzle, etc.) |
 | `precip_amt`  | Total precipitation                            |
 | `wind`        | Max wind speed                                 |
 | `wind_gusts`  | Max wind gusts                                 |
@@ -120,7 +120,7 @@ Supported aliases:
 
 Rows are automatically highlighted based on weather severity:
 
-| Severity | Color      | Weather Conditions                              |
+| Severity | Color      | Weather conditions                              |
 | -------- | ---------- | ----------------------------------------------- |
 | Clear    | None       | Clear sky, partly cloudy, overcast              |
 | Mild     | Light blue | Fog, drizzle, light rain, light snow            |

@@ -3,7 +3,7 @@ import { getErrorMessage } from "places-shared/utils";
 import { fetchWeatherApi } from 'openmeteo';
 import { UnitsSystem } from "places-shared/units";
 import type { NamedCoordinate } from "places-shared/geo";
-import { conditionalProps } from "places-shared/settings";
+import { conditionalProps, DateParser } from "places-shared/settings";
 import { trackApiUsage, type ApiUsageOrigin, type ApiUsageRecorder } from "places-shared/services";
 
 const OPEN_METEO_USAGE = { provider: 'open-meteo', service: 'weather' } as const;
@@ -27,6 +27,7 @@ export interface WeatherRequest {
 }
 
 export interface WeatherResponse {
+  historicalSource?: string;
   coordinates: NamedCoordinate;
   timezone: string;
   timezoneAbbreviation: string;
@@ -56,6 +57,40 @@ export class OpenMeteoApiService {
       return [];
     }
 
+    const today = DateParser.formatDateISO(new Date());
+    if (request.startDate && request.endDate && request.startDate < today && (request.daily.length || request.hourly.length)) {
+      const end = request.endDate < today ? request.endDate : new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+      const recent = Date.parse(end) > Date.parse(today) - 7 * 86400000;
+      const probability = [...request.daily, ...request.hourly].some(field => field.includes("probability"));
+      const archivedForecast = request.startDate >= "2022-01-01" && (recent || probability);
+      const url = archivedForecast ? "https://historical-forecast-api.open-meteo.com/v1/forecast" : "https://archive-api.open-meteo.com/v1/archive";
+      const past = await this.requestForecast({ ...request, endDate: end, current: [], minutely15: [] }, url);
+      for (const response of past) response.historicalSource = archivedForecast ? "Archived forecast" : "Historical reanalysis";
+      if (request.endDate < today && !request.current.length && !request.minutely15.length) return past;
+      const live = await this.requestForecast({
+        ...request, startDate: today, endDate: request.endDate < today ? today : request.endDate,
+        daily: request.endDate < today ? [] : request.daily, hourly: request.endDate < today ? [] : request.hourly,
+      }, this.API_URL);
+      return past.map((response, index) => {
+        const next = live[index];
+        if (!next) throw new Error("Incomplete weather response.");
+        for (const resolution of ["daily", "hourly"] as const) {
+          const before = response[resolution];
+          const after = next[resolution];
+          if (before && after) {
+            for (const key of Object.keys(before)) {
+              if (!after[key]) throw new Error(`Missing forecast field ${key}.`);
+              before[key] = [...before[key], ...after[key]];
+            }
+          }
+        }
+        return { ...response, current: next.current, minutely15: next.minutely15 };
+      });
+    }
+    return this.requestForecast(request, this.API_URL);
+  }
+
+  private async requestForecast(request: WeatherRequest, url: string): Promise<WeatherResponse[]> {
     const unitParams = WEATHER_UNITS[request.units].request;
     const hasDateRange = request.startDate || request.endDate;
     const hasMinutely15 = request.minutely15.length > 0;
@@ -78,9 +113,9 @@ export class OpenMeteoApiService {
     };
 
     try {
-      const apiResponses = await trackApiUsage(this.usage, { ...OPEN_METEO_USAGE, ...(request.origin ? { origin: request.origin } : {}) }, () => fetchWeatherApi(this.API_URL, params));
+      const apiResponses = await trackApiUsage(this.usage, { ...OPEN_METEO_USAGE, ...(request.origin ? { origin: request.origin } : {}) }, () => fetchWeatherApi(url, params));
 
-      if (apiResponses.length === 0) {
+      if (apiResponses.length !== request.coordinates.length) {
         throw new Error('No response from Open-Meteo API');
       }
 

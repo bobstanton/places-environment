@@ -1,4 +1,6 @@
 import type { ExtensionBlockInput } from 'places-shared/settings';
+import { DemElevationService } from 'places-shared/services';
+import { demTileLoader } from 'places-shared/obsidian/map';
 import { NoaaOverlayCache } from './services/NoaaOverlayCache';
 import { createNoaaOverlayHelp } from './code-block-processor/NoaaOverlayHelp';
 import { MAPTERHORN_IMAGERY, TERRAIN_TILES, ENVIRONMENT_BLOCK_SYNTAX, SYNCED_CACHE_KEYS, createNoaaOverlayPresets } from 'places-environment/core';
@@ -39,10 +41,6 @@ import { DEFAULT_MAX_CACHE_ENTRIES, evictOrdinaryCacheEntries, parseMaxCacheEntr
 import { createWeatherPopupRenderer } from './popup/WeatherPopupRenderer';
 
 import './styles.css';
-import 'places-shared/block-styles.css';
-import 'places-shared/error-styles.css';
-import 'places-shared/loading-styles.css';
-import 'places-shared/settings-trace-styles.css';
 
 const DEFAULT_SETTINGS: Record<string, string> = {
   enableCache: 'true',
@@ -99,7 +97,9 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
 
     return {
       apiVersion: PLACES_EXTENSION_API_VERSION,
-      providers: Object.entries(TERRAIN_TILES).map(([name, dem]) => ({ name, terrain: { getDemSource: () => dem } })),
+      providers: Object.entries(TERRAIN_TILES).map(([name, dem]) => ({
+        name, terrain: { getDemSource: () => dem }, elevation: new DemElevationService(name, dem, demTileLoader(name)),
+      })),
       overlayPresets: [MAPTERHORN_IMAGERY, ...overlays.overlayPresets],
       codeBlockProcessors: [...this.getCodeBlockProcessors(tideDataService, solarService, weatherDataService), ...overlays.codeBlockProcessors],
       codeBlockDefinitions: ALL_CODE_BLOCK_DEFINITIONS,
@@ -140,11 +140,11 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
     const help = new WeatherHelpProcessor(this);
 
     return [
-      this.createEnvironmentBlock("places-tide-table", "tide table", dataBlock(new TideTableProcessor(this, tideDataService))),
-      this.createEnvironmentBlock("places-tide-cards", "tide cards", dataBlock(new TideCardsProcessor(this, tideDataService))),
-      this.createEnvironmentBlock("places-tide-chart", "tide chart", dataBlock(new TideChartProcessor(this, tideDataService))),
-      this.createEnvironmentBlock("places-solar-table", "solar table", dataBlock(new SolarTableProcessor(this, solarService))),
-      this.createEnvironmentBlock("places-solar-chart", "solar chart", dataBlock(new SolarChartProcessor(this, solarService))),
+      this.createEnvironmentBlock("places-tide-table", "tide table", dataBlock(new TideTableProcessor(this, tideDataService)), "Refresh tide table"),
+      this.createEnvironmentBlock("places-tide-cards", "tide cards", dataBlock(new TideCardsProcessor(this, tideDataService)), "Refresh tide cards"),
+      this.createEnvironmentBlock("places-tide-chart", "tide chart", dataBlock(new TideChartProcessor(this, tideDataService)), "Refresh tide chart"),
+      this.createEnvironmentBlock("places-solar-table", "solar table", dataBlock(new SolarTableProcessor(this, solarService)), "Refresh solar table"),
+      this.createEnvironmentBlock("places-solar-chart", "solar chart", dataBlock(new SolarChartProcessor(this, solarService)), "Refresh solar chart"),
       this.createEnvironmentBlock("places-weather", "weather", dataBlock(new WeatherProcessor(this, weatherDataService)), "Refresh weather"),
       this.createEnvironmentBlock("places-weather-chart", "weather chart", dataBlock(new WeatherChartProcessor(this, weatherDataService)), "Refresh weather chart"),
       this.createEnvironmentBlock("places-weather-table", "weather table", dataBlock(new WeatherTableProcessor(this, weatherDataService)), "Refresh weather table"),
@@ -525,7 +525,7 @@ export default class PlacesEnvironmentPlugin extends Plugin implements IPlacePlu
 
     const disclaimerP = attributionEl.createEl('p', { cls: 'places-environment-disclaimer' });
 
-    disclaimerP.setText('Data comes from these free public APIs; their usage terms apply.');
+    disclaimerP.setText('These public data services are free to use. Their terms apply.');
   }
 
   private renderCacheInformation(setting: Setting): void {

@@ -1,3 +1,4 @@
+import { weatherTimeWindow } from '../weather/WeatherTimeWindow';
 import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
@@ -47,7 +48,7 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
   }
 
   async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
-    await this.renderCodeBlock(source, el, ctx, {
+    await this.renderCodeBlock(el, ctx, {
       errorMessage: 'Failed to load weather data',
       refreshLabel: 'Refresh weather chart',
       render: async (forceRefresh) => {
@@ -60,17 +61,16 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
         this.clearOutput(el);
         const container = _placesDom.createDiv(el, 'weather-chart-wrapper');
 
-        this.renderWeatherChart(container, weatherData, settings, ctx, source);
+        this.renderWeatherChart(container, weatherData, settings, ctx);
         renderFreshnessIndicator(container, weatherData.metadata);
         renderSettingsTraceIfRequested(container, source, ctx, this.plugin, 'places-weather-chart', WeatherCodeBlockDefaultSettings, settings);
 
-        return container;
+        return this.createButtonContainer(container);
       }
     });
   }
 
-  private renderWeatherChart(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
-    this.clearOutput(el);
+  private renderWeatherChart(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings, ctx: MarkdownPostProcessorContext): void {
     _placesDom.addClass(el, 'weather-chart-container');
 
     const chartContainer = _placesDom.createDiv(el, 'weather-chart-wrapper');
@@ -93,8 +93,6 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
     const attribution = _placesDom.createDiv(el, 'weather-attribution');
 
     appendOpenMeteoAttribution(attribution);
-
-    this.addRefreshButton(el, ctx, source, settings);
   }
 
   private prepareChartConfig(weatherData: WeatherData, settings: WeatherCodeBlockSettings): ChartConfiguration<'line', WeatherChartPoint[]> {
@@ -103,6 +101,7 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
     const minutely15Variables = settings.minutely15 || [];
     const allVariables = [...hourlyVariables, ...minutely15Variables];
     const responses = weatherData.responses;
+    const includes = weatherTimeWindow(settings);
 
     const hasTemperature = allVariables.some(v => TEMPERATURE_VARS.includes(v));
     const hasPrecipitation = allVariables.some(v => PRECIPITATION_VARS.includes(v));
@@ -120,7 +119,7 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
         source: response.minutely15,
         variables: minutely15Variables,
         timezone,
-        settings,
+        includes,
         needsDualAxis,
         colorIndex,
         labelSuffix: ' (15min)',
@@ -131,7 +130,7 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
         source: response.hourly,
         variables: hourlyVariables,
         timezone,
-        settings,
+        includes,
         needsDualAxis,
         colorIndex,
         labelSuffix: '',
@@ -139,12 +138,15 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
       });
     }
 
-    const allTimes = responses.flatMap(r => [
-      ...(r.minutely15?.time || []),
-      ...(r.hourly?.time || [])
-    ]);
-    const minTime = Math.min(...allTimes.map(t => t.getTime()));
-    const maxTime = Math.max(...allTimes.map(t => t.getTime()));
+    let minTime = Infinity;
+    let maxTime = -Infinity;
+
+    for (const dataset of datasets) {
+      for (const point of dataset.data) {
+        minTime = Math.min(minTime, point.x);
+        maxTime = Math.max(maxTime, point.x);
+      }
+    }
     const durationHours = (maxTime - minTime) / (1000 * 60 * 60);
     const durationDays = durationHours / 24;
 
@@ -323,7 +325,7 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
       source: WeatherData['responses'][number]['hourly'] | WeatherData['responses'][number]['minutely15'] | undefined;
       variables: string[];
       timezone: string;
-      settings: WeatherCodeBlockSettings;
+      includes: ReturnType<typeof weatherTimeWindow>;
       needsDualAxis: boolean;
       colorIndex: number;
       labelSuffix: string;
@@ -335,7 +337,9 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
     }
 
     let colorIndex = options.colorIndex;
-    const times = options.source.time;
+    const slots = options.source.time.map((time, index) => ({
+      time, index, hour: getHourInTimezone(time, options.timezone),
+    })).filter(slot => options.includes(slot.time, slot.hour));
 
     for (const variable of options.variables) {
       const values = numberSeries(options.source, variable);
@@ -349,7 +353,11 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
 
       datasets.push({
         label: this.formatVariableName(variable) + options.labelSuffix + options.locationLabel,
-        data: this.createTimeFilteredData(times, values, options.timezone, options.settings),
+        data: slots.flatMap(({ time, index, hour }) => {
+          const y = values[index];
+
+          return y == null ? [] : [{ x: time.getTime(), hour, y }];
+        }),
         borderColor: color.border,
         backgroundColor: color.background,
         fill: PRECIPITATION_VARS.includes(variable),
@@ -362,40 +370,6 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
     }
 
     return colorIndex;
-  }
-
-  private createTimeFilteredData(times: Date[], values: (number | null)[], timezone: string, settings: WeatherCodeBlockSettings): WeatherChartPoint[] {
-    const points = times.map((time, i) => ({
-      x: time.getTime(),
-      y: values[i],
-      hour: getHourInTimezone(time, timezone)
-    }));
-
-    return points.filter((point): point is WeatherChartPoint =>
-      point.y !== null && point.y !== undefined && this.isChartPointVisible(point, settings)
-    );
-  }
-
-  private isChartPointVisible(point: { y: number | null; hour: number }, settings: WeatherCodeBlockSettings): boolean {
-    if (point.y === null) return false;
-
-    if (settings.startTime !== undefined && settings.endTime !== undefined) {
-      if (settings.startTime <= settings.endTime) {
-        return point.hour >= settings.startTime && point.hour <= settings.endTime;
-      }
-
-      return point.hour >= settings.startTime || point.hour <= settings.endTime;
-    }
-
-    if (settings.startTime !== undefined) {
-      return point.hour >= settings.startTime;
-    }
-
-    if (settings.endTime !== undefined) {
-      return point.hour <= settings.endTime;
-    }
-
-    return true;
   }
 
   private extractVariableFromLabel(label: string): string {
@@ -478,20 +452,5 @@ export class WeatherChartProcessor extends BaseEnvironmentProcessor {
     }
 
     return this.formatVariableName(firstVar);
-  }
-
-  private addRefreshButton(el: HTMLElement, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput, settings: WeatherCodeBlockSettings): void {
-    this.addFloatingRefreshButton(el, {
-      label: 'Refresh weather chart',
-      ctx,
-      source,
-      onRefresh: async () => {
-        const refreshSettings = { ...settings, forceRefresh: true };
-        const weatherData = await this.weatherDataService.getHourlyForecast(refreshSettings);
-
-        this.renderWeatherChart(el, weatherData, refreshSettings, ctx, source);
-        renderFreshnessIndicator(el, weatherData.metadata);
-      }
-    });
   }
 }

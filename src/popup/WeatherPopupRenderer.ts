@@ -1,4 +1,4 @@
-import { getWeatherDescription, getWeatherEmoji, WEATHER_UNITS } from 'places-environment/core';
+import { getWeatherDescription, getWeatherEmoji, formatPrecipitationAmount, WEATHER_UNITS } from 'places-environment/core';
 import type { PopupDomRenderer, PopupDomRendererRequest } from "places-shared/map";
 
 export const WEATHER_POPUP_RENDERER_ID = 'environment.weather-summary';
@@ -104,9 +104,7 @@ function formatPrecipitation(weather: DailyWeather): string | undefined {
   if (probability !== undefined && probability > 0) parts.push(`${Math.round(probability)}%`);
 
   if (units && amount !== undefined && amount > 0) {
-    const precision = units === 'imperial' ? 2 : 1;
-
-    parts.push(`${trimFixed(amount, precision)} ${WEATHER_UNITS[units].precipitation}`);
+    parts.push(formatPrecipitationAmount(amount, units));
   }
 
   return parts.length > 0 ? parts.join(' / ') : undefined;
@@ -153,8 +151,4 @@ function finiteNumber(value: unknown): number | undefined {
 
 function textValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-function trimFixed(value: number, precision: number): string {
-  return value.toFixed(precision).replace(/\.?0+$/, '');
 }

@@ -10,3 +10,9 @@ export const WEATHER_UNITS = {
     request: { temperature_unit: 'celsius', wind_speed_unit: 'kmh', precipitation_unit: 'mm' },
   },
 } as const satisfies Record<UnitsSystem, { temperature: string; windSpeed: string; precipitation: string; request: Record<string, string> }>;
+
+export function formatPrecipitationAmount(value: number, units: UnitsSystem, suffix = ' ' + WEATHER_UNITS[units].precipitation): string {
+  const amount = value.toFixed(units === 'imperial' ? 2 : 1).replace(/\.?0+$/, '');
+
+  return amount + suffix;
+}

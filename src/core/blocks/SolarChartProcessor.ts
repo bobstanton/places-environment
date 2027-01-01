@@ -98,13 +98,17 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
   }
 
   async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
-    await this.renderCodeBlock(source, el, ctx, {
+    await this.renderCodeBlock(el, ctx, {
       errorMessage: 'Failed to render solar chart',
       refreshLabel: 'Refresh solar chart',
-      render: async (forceRefresh) => {
-        await this.refreshSolarChart(el, source, ctx, forceRefresh);
+      render: async () => {
+        const settings = this.parseCodeBlockSettings(source, ctx);
+        const solarData = await this.getSolarData(settings, ctx);
+        const buttons = this.renderSolarChart(el, solarData, settings, ctx);
 
-        return el;
+        renderSettingsTraceIfRequested(el, source, ctx, this.plugin, 'places-solar-chart', SolarChartDefaultSettings, settings);
+
+        return buttons;
       },
     });
   }
@@ -137,14 +141,6 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
       origin: { sourcePath: ctx.sourcePath, blockType: 'places-solar-chart' },
       cachePolicy: settings.cachePolicy,
     });
-  }
-
-  private async refreshSolarChart(el: HTMLElement, source: ExtensionBlockInput, ctx: MarkdownPostProcessorContext, _forceRefresh: boolean): Promise<void> {
-    const settings = this.parseCodeBlockSettings(source, ctx);
-    const solarData = await this.getSolarData(settings, ctx);
-
-    this.renderSolarChart(el, solarData, settings, ctx, source);
-    renderSettingsTraceIfRequested(el, source, ctx, this.plugin, 'places-solar-chart', SolarChartDefaultSettings, settings);
   }
 
   private timeToMinutes(timestamp: string): number {
@@ -183,14 +179,10 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
     return `${hours}h ${minutes}m`;
   }
 
-  private renderSolarChart(el: HTMLElement, solarData: SolarEvent[], settings: SolarChartSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
+  private renderSolarChart(el: HTMLElement, solarData: SolarEvent[], settings: SolarChartSettings, ctx: MarkdownPostProcessorContext): HTMLElement {
     this.clearOutput(el);
 
-    if (solarData.length === 0) {
-      this.renderError(el, { message: 'No solar data available for this date.' });
-
-      return;
-    }
+    if (solarData.length === 0) throw new Error('No solar data available for this date.');
 
     const { latitude, longitude } = settings.location;
     const multiDay = solarData.length > 1;
@@ -241,13 +233,7 @@ export class SolarChartProcessor extends BaseEnvironmentProcessor {
       this.renderShadingLegend(container);
     }
 
-    this.addFloatingRefreshButton(container, {
-      label: 'Refresh solar chart',
-      errorEl: el,
-      ctx,
-      source,
-      onRefresh: () => this.refreshSolarChart(el, source, ctx, true)
-    });
+    return this.createButtonContainer(container);
   }
 
   // The eight twilight boundaries of a day, in minutes-of-day (NaNs when unavailable).

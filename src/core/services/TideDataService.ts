@@ -1,5 +1,5 @@
 import type { BlockRenderContext } from 'places-shared/ui';
-import { DecodedDataCache } from './DecodedDataCache';
+import { DecodedDataCache, validatedEntry, withFreshness } from './DecodedDataCache';
  
 import { ENVIRONMENT_BLOCK_SYNTAX, SYNCED_CACHE_KEYS, type EnvironmentHost } from './EnvironmentHost';
 import { TideCodeBlockSettings, TideCodeBlockDefaultSettings, TideData, TideStation } from '../types';
@@ -10,7 +10,7 @@ import { UnitsSystem } from "places-shared/units";
 import { Coordinate, DistanceCalculator } from "places-shared/geo";
 import { CodeBlockReader, cachePolicyRetention, describeCachePolicy, isCacheEntryStale, parseBoolean, parseCacheSetting, parseEnumWithDefault, parseIntWithBounds, DateParser, parseCoordinateList } from "places-shared/settings";
 import { providerExpiresAt } from '../weather/VaultQueryProviderShared';
-import { formatCoordinate, logger, getErrorMessage } from "places-shared/utils";
+import { isFiniteNumber, isRecord, isText, isOneOf, formatCoordinate, logger, getErrorMessage } from "places-shared/utils";
 import { processBatches } from '../utilities/BatchProcessing';
 import { computeStationUtcOffsetMs, getTideTimeline, parseNaiveTimestamp, stationWallClockString, synthesizeHourlyFromExtremes } from '../utilities/TideTime';
 
@@ -66,6 +66,30 @@ interface CompressedTideData {
   desc?: CompressedTideDescription[];
 }
 
+function isNumberPair(value: unknown): value is [number, number] {
+  return Array.isArray(value) && value.length === 2 && value.every(isFiniteNumber);
+}
+
+function isCompressedTideData(value: unknown): value is CompressedTideData {
+  if (!isRecord(value) || !isRecord(value.s) || !isRecord(value.m)) return false;
+  const { s, m, h, hr, sol, desc } = value;
+
+  return isText(value.d) && isOneOf(['ft', 'm'], value.u)
+    && isText(s.i) && isText(s.n) && isFiniteNumber(s.lat) && isFiniteNumber(s.lon)
+    && (s.d === undefined || isFiniteNumber(s.d)) && isText(s.st) && isOneOf([undefined, 'R', 'S'], s.ty)
+    && Array.isArray(s.ds) && s.ds.every(isText)
+    && isText(m.r) && isText(m.s) && isText(m.e)
+    && (m.o === undefined || isFiniteNumber(m.o)) && (m.rl === undefined || isNumberPair(m.rl))
+    && Array.isArray(hr) && hr.every(isNumberPair)
+    && Array.isArray(h) && h.every(row => Array.isArray(row) && row.length === 3
+      && isFiniteNumber(row[0]) && isOneOf(['H', 'L'], row[1]) && isFiniteNumber(row[2]))
+    && (sol === undefined || (Array.isArray(sol) && sol.every(row => isRecord(row) && isFiniteNumber(row.dl)
+      && [row.d, row.sr, row.ss, row.sn, row.ctb, row.cte, row.ntb, row.nte, row.atb, row.ate].every(isText))))
+    && (desc === undefined || (Array.isArray(desc) && desc.every(row => isRecord(row) && isRecord(row.mp)
+      && isText(row.d) && isOneOf(['Neap', 'Intermediate', 'Spring'], row.lt) && isFiniteNumber(row.tr)
+      && isText(row.desc) && isFiniteNumber(row.mp.p) && isFiniteNumber(row.mp.i) && isText(row.mp.n) && isText(row.mp.e))));
+}
+
 function parseSemicolonList(value: string | undefined): string[] {
   return (value ?? '')
     .split(';')
@@ -86,7 +110,6 @@ function parseMaxStations(value: string | undefined, defaultValue: number): numb
 }
 
 export class TideDataService {
-  private readonly inFlightRequests = new Map<string, Promise<TideData>>();
   private readonly stationRequests = new Map<string, Promise<CoopsStation>>();
   private readonly resolvedStations = new Map<string, CoopsStation>();
   private noaaService: NoaaApiService;
@@ -315,10 +338,10 @@ export class TideDataService {
       cachePolicy: describeCachePolicy(settings.cachePolicy),
     });
 
-    let staleCachedEntry: ReturnType<EnvironmentHost['get']> = null;
+    let staleCachedEntry = null;
 
     if (settings.cachePolicy.enabled) {
-      const cachedEntry = this.host.get(cacheKey, cachePolicyRetention(settings.cachePolicy));
+      const cachedEntry = validatedEntry(this.host.get(cacheKey, cachePolicyRetention(settings.cachePolicy)), isCompressedTideData);
 
       if (!settings.forceRefresh && cachedEntry !== null && !this.isCacheStale(cachedEntry.t, settings)) {
         logger.scope('Tides').debug('[TideDataService] cache hit', {
@@ -326,7 +349,7 @@ export class TideDataService {
           cachedAt: new Date(cachedEntry.t).toISOString(),
         });
 
-        return this.withFreshness(this.decodedCache.read(cacheKey, cachedEntry), cachedEntry.t, false);
+        return withFreshness(this.decodedCache.read(cacheKey, cachedEntry), cachedEntry.t, false);
       }
 
       staleCachedEntry = cachedEntry;
@@ -339,30 +362,24 @@ export class TideDataService {
       logger.scope('Tides').debug('[TideDataService] cache disabled for request', { cacheKey });
     }
 
-    const active = this.inFlightRequests.get(cacheKey);
-
-    if (active !== undefined) return active;
-    const request = this.fetchFreshTideData(settings, station, cacheKey, startDate, endDate, sourceLocation);
-
-    this.inFlightRequests.set(cacheKey, request);
-
-    try {
-      return await request;
-    } catch (error) {
-      if (staleCachedEntry !== null) {
+    return this.decodedCache.refresh(cacheKey, staleCachedEntry, {
+      load: () => this.fetchFreshTideData(settings, station, cacheKey, startDate, endDate, sourceLocation),
+      save: settings.cachePolicy.enabled ? async data => {
+        await this.host.set(cacheKey, this.compressTideData(data), cachePolicyRetention(settings.cachePolicy));
+        logger.scope('Tides').debug('[TideDataService] cached tide data', {
+          cacheKey,
+          hourlyRows: data.hourly.length,
+          extremaRows: data.hilo.length,
+        });
+      } : undefined,
+      onStale: (cachedAt, error) => {
         logger.scope('Tides').warn('[TideDataService] tide fetch failed; using stale cached data', {
           cacheKey,
-          cachedAt: new Date(staleCachedEntry.t).toISOString(),
+          cachedAt: new Date(cachedAt).toISOString(),
           error: getErrorMessage(error),
         });
-
-        return this.withFreshness(this.decodedCache.read(cacheKey, staleCachedEntry), staleCachedEntry.t, true);
-      }
-
-      throw error;
-    } finally {
-      if (this.inFlightRequests.get(cacheKey) === request) this.inFlightRequests.delete(cacheKey);
-    }
+      },
+    });
   }
 
   private async fetchFreshTideData(settings: TideCodeBlockSettings, station: CoopsStation, cacheKey: string, startDate: string, endDate: string, sourceLocation?: Coordinate): Promise<TideData> {
@@ -482,17 +499,6 @@ export class TideDataService {
       logger.scope('Tides').debug('[TideDataService] tide descriptions unavailable, continuing without them', { error: getErrorMessage(error) });
     }
 
-    if (settings.cachePolicy.enabled) {
-      const compressedData = this.compressTideData(tideData);
-
-      await this.host.set(cacheKey, compressedData, cachePolicyRetention(settings.cachePolicy));
-      logger.scope('Tides').debug('[TideDataService] cached tide data', {
-        cacheKey,
-        hourlyRows: tideData.hourly.length,
-        extremaRows: tideData.hilo.length,
-      });
-    }
-
     return tideData;
   }
 
@@ -504,14 +510,7 @@ export class TideDataService {
     return `${SYNCED_CACHE_KEYS.tides}:${stationId}:${locationKey}:${start}-${end}:${datum}-${units}`;
   }
 
-  private decodedCache = new DecodedDataCache<TideData>(data => this.decompressTideData(data as CompressedTideData));
-
-  private withFreshness(data: TideData, retrievedAt: number, servedStale: boolean): TideData {
-    data.metadata.retrievedAt = retrievedAt;
-    data.metadata.servedStale = servedStale;
-
-    return data;
-  }
+  private decodedCache = new DecodedDataCache<TideData, CompressedTideData>(data => this.decompressTideData(data));
 
   private isCacheStale(cachedTimestamp: number, settings: TideCodeBlockSettings): boolean {
     return isCacheEntryStale(settings.cachePolicy, cachedTimestamp, TIDE_DEFAULT_MAX_AGE_MS);

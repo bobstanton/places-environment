@@ -42,8 +42,8 @@ Weather tables:
 
 | Table            | Description                        |
 | ---------------- | ---------------------------------- |
-| `weather_daily`  | One row per day and definition id  |
-| `weather_hourly` | One row per hour and definition id |
+| `weather_daily`  | One row per day and definition ID  |
+| `weather_hourly` | One row per hour and definition ID |
 
 ### Settings
 

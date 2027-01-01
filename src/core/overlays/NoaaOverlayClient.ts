@@ -1,7 +1,8 @@
 import { cachePolicyRetention, isCacheEntryStale, type CachePolicy } from 'places-shared/settings';
-import { createRequestUrlFetch, trackApiUsage, runWithServerPolicy, pauseServerRequests, formatProviderApiError } from 'places-shared/services';
-import { hostTimers, isRecord, logger } from 'places-shared/utils';
-import { NOAA_MAP_SERVICE_POLICY, isNoaaMapService } from './NoaaOverlayShared';
+import { createRequestUrlFetch, trackApiUsage, runWithServerPolicy, formatProviderApiError } from 'places-shared/services';
+import { isRecord, logger, withTimeout } from 'places-shared/utils';
+import { NOAA_DEFAULTS } from '../services/NoaaPolicy';
+import { noaaOverlayPolicy } from './NoaaOverlayShared';
 import type { EnvironmentCacheEntry, EnvironmentHost } from '../services/EnvironmentHost';
 
 export interface NoaaOverlayHost extends Pick<EnvironmentHost, 'set' | 'apiUsage'> {
@@ -15,6 +16,7 @@ function isCachedResponse(value: unknown): value is CachedResponse {
 }
 
 interface CachedResponse { data: string | ArrayBuffer; etag?: string; modified?: string; }
+type Format = 'json' | 'text' | 'grid';
 interface SharedRequest { promise: Promise<unknown>; state: { users: number; abort: AbortController }; }
 
 export class NoaaOverlayClient {
@@ -23,7 +25,7 @@ export class NoaaOverlayClient {
   private readonly waiting: Array<() => void> = [];
   private active = 0;
   private sequence = 0;
-  constructor(private readonly host: NoaaOverlayHost, private readonly enabled: () => boolean = () => true, private readonly fetcher: typeof globalThis.fetch = createRequestUrlFetch()) {}
+  constructor(private readonly host: NoaaOverlayHost, private readonly enabled: () => boolean = () => true, private readonly fetcher: typeof window.fetch = createRequestUrlFetch()) {}
 
   caching(policy: CachePolicy): boolean { return policy.enabled && this.enabled(); }
 
@@ -71,38 +73,41 @@ export class NoaaOverlayClient {
     });
   }
 
-  private async fetchWithDeadline(url: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
-    await this.acquire(signal);
-    let timeout: ReturnType<typeof hostTimers.setTimeout> | undefined;
+  private async fetchWithDeadline(url: string, init: RequestInit, signal: AbortSignal, format: Format) {
+    const policy = noaaOverlayPolicy(url);
     const abort = new AbortController();
-    let cancel = () => {};
+    const cancel = () => abort.abort();
+    const send = async () => {
+      const response = await trackApiUsage(this.host.apiUsage, { provider: 'environment', service: 'overlays' }, () => this.fetcher(url, { ...init, signal: abort.signal }));
 
+      const body = response.ok && format === 'json' ? await response.text() : undefined;
+      const data: unknown = body === undefined ? undefined : JSON.parse(body);
+      const error = isRecord(data) && isRecord(data.error) ? data.error : undefined;
+      const status = typeof error?.code === 'number' ? error.code : response.status;
+
+      return { response, status, headers: response.headers, body, data };
+    };
+
+    if (!policy) await this.acquire(signal);
+    signal.addEventListener('abort', cancel, { once: true });
     try {
       signal.throwIfAborted();
-
-      const canceled = new Promise<never>((_resolve, reject) => {
-          cancel = () => { abort.abort(); reject(new DOMException('Overlay request canceled', 'AbortError')); };
-          signal.addEventListener('abort', cancel, { once: true });
-        });
-      let timedOut!: (error: Error) => void;
-      const deadline = new Promise<never>((_resolve, reject) => { timedOut = reject; });
-      const send = () => {
-        signal.throwIfAborted();
-        timeout = hostTimers.setTimeout(() => { if (isNoaaMapService(url)) pauseServerRequests(NOAA_MAP_SERVICE_POLICY); abort.abort(); timedOut(new Error('The NOAA request timed out.')); }, 15_000);
-
-        return trackApiUsage(this.host.apiUsage, { provider: 'environment', service: 'overlays' }, () => this.fetcher(url, { ...init, signal: abort.signal }));
-      };
-      const work = isNoaaMapService(url) ? runWithServerPolicy(NOAA_MAP_SERVICE_POLICY, send, signal) : send();
-
-      return await Promise.race([work, canceled, deadline]);
+      return await (policy ? runWithServerPolicy(policy, send, signal)
+        : withTimeout(send(), NOAA_DEFAULTS.timeoutMs, 'The NOAA request timed out.'));
+    } catch (error) {
+      abort.abort();
+      throw error;
     } finally {
-      if (timeout !== undefined) hostTimers.clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
-      const next = this.waiting.shift();
-
-      if (next) next();
-      else this.active--;
+      if (!policy) this.release();
     }
+  }
+
+  private release(): void {
+    const next = this.waiting.shift();
+
+    if (next) next();
+    else this.active--;
   }
 
   async json(url: string, policy: CachePolicy, signal: AbortSignal, force = false): Promise<Record<string, unknown>> {
@@ -123,7 +128,7 @@ export class NoaaOverlayClient {
     return data;
   }
 
-  private async readResponse(url: string, policy: CachePolicy, signal: AbortSignal, force: boolean, format: 'json' | 'text' | 'grid'): Promise<unknown> {
+  private async readResponse(url: string, policy: CachePolicy, signal: AbortSignal, force: boolean, format: Format): Promise<unknown> {
     signal.throwIfAborted();
     const caching = this.caching(policy);
     const cached = caching ? await this.host.get(url, cachePolicyRetention(policy)) : null;
@@ -141,11 +146,12 @@ export class NoaaOverlayClient {
     if (!work) {
       const state = { users: 0, abort: new AbortController() };
       const promise = (async () => {
-        const response = await this.fetchWithDeadline(url, { cache: caching ? 'no-cache' : 'no-store', headers: {
+        const result = await this.fetchWithDeadline(url, { cache: caching ? 'no-cache' : 'no-store', headers: {
           'Cache-Control': caching ? 'no-cache' : 'no-cache, no-store',
           ...(record?.etag ? { 'If-None-Match': record.etag } : {}),
           ...(!record?.etag && record?.modified ? { 'If-Modified-Since': record.modified } : {}),
-        } }, state.abort.signal);
+        } }, state.abort.signal, format);
+        const { response } = result;
 
         state.abort.signal.throwIfAborted();
         let next: CachedResponse;
@@ -156,17 +162,13 @@ export class NoaaOverlayClient {
           data = decode(record.data);
         } else {
           if (!response.ok) throw new Error(formatProviderApiError({ provider: 'NOAA', operation: 'overlay', status: response.status, text: await response.text() }));
-          const body = format === 'grid' ? await response.arrayBuffer() : await response.text();
+          const body = result.body ?? (format === 'grid' ? await response.arrayBuffer() : await response.text());
 
           state.abort.signal.throwIfAborted();
-          data = decode(body);
+          data = format === 'json' ? result.data : body;
 
           if (isRecord(data) && 'error' in data) {
             const error = isRecord(data.error) ? data.error : {};
-            const code = typeof error.code === 'number' ? error.code : 0;
-
-            if ((code === 429 || code >= 500) && isNoaaMapService(url)) pauseServerRequests(NOAA_MAP_SERVICE_POLICY, Object.fromEntries(response.headers.entries()));
-
             throw new Error(typeof error.message === 'string' ? error.message : 'NOAA could not process this request.');
           }
 

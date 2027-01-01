@@ -31,7 +31,7 @@ function reportFeatures(text: string, measuredOnly: boolean): Feature<Point>[] {
     const duration = read('Duration');
 
     features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: coords }, properties: {
-      name: read('Name'), station: read('Station_Id'), element: read('Physical_Element'), amount: Number(amount),
+      name: read('Name'), station: read('Station_Id'), source: 'Measured at station', element: read('Physical_Element'), amount: Number(amount),
       units: read('Amount_Units') || read('Units'), 'Reported (UTC)': read('DateTime_Report(UTC)'),
       ...(duration ? { duration: `${duration  } ${  read('Duration_Units')}` } : {}), elevation: read('Elevation'), zip: read('Zip_Code'),
     } });
@@ -41,9 +41,9 @@ function reportFeatures(text: string, measuredOnly: boolean): Feature<Point>[] {
 }
 
 export function noaaSnowReports(client: NoaaOverlayClient): ManagedOverlayPreset {
-  const id = 'noaa-snow-station-reports';
+  const id = 'noaa-snow-station-reports-environment';
 
-  return { kind: 'managed', provider: 'environment', id, description: 'Snow station reports', parameters: [
+  return { kind: 'managed', provider: 'environment', id, description: 'Snow station reports (measured)', parameters: [
     { key: 'product', label: 'Reported measurement', type: 'choice', choices: labeledChoices(Object.keys(elements)), defaultValue: 'snowfall' },
     { key: 'region', label: 'NOHRSC region', type: 'choice', choices: labeledChoices(regions, '_'), defaultValue: 'National' },
     { key: 'time', label: 'Report period ending (UTC)', description: 'Report period ending at 00, 06, 12, or 18 UTC', type: 'timestamp', defaultValue: 'latest' },
@@ -73,7 +73,7 @@ export function noaaSnowReports(client: NoaaOverlayClient): ManagedOverlayPreset
       const features = reportFeatures(await read(url), nonzeroOnly === true);
 
       return { outputs: [{ id: 'stations', boundsPolicy: 'exclude', content: { type: 'geojson', source: id, geojson: { type: 'FeatureCollection', features } } }],
-        metadata: { title: `Station reports, ${  product.replace(/-/g, ' ')}`, status: features.length ? 'ready' : 'empty', validTo: end.toISOString(),
+        metadata: { title: `Measured ${product.replace(/-/g, ' ')} at stations`, status: features.length ? 'ready' : 'empty', validTo: end.toISOString(),
           attribution: 'NOAA / NOHRSC, provisional station reports', requested: selection.parameters, resolved: { ...selection.parameters, time: end.toISOString() } } };
     } };
   } };

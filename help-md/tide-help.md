@@ -9,7 +9,7 @@ Display NOAA tide predictions as tables or charts, with optional sunrise/sunset 
 
 ## Available code blocks
 
-| Code Block                      | Description                                      |
+| Code block                      | Description                                      |
 | ------------------------------- | ------------------------------------------------ |
 | `places-tide-table`             | Display tide events as a Markdown-style table    |
 | `places-tide-cards`             | Display high/low tide predictions as daily cards |

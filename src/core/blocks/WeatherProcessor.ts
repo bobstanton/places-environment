@@ -1,3 +1,4 @@
+import { formatPrecipitationAmount } from '../weather/WeatherUnits';
 import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
@@ -8,7 +9,7 @@ import { BaseEnvironmentProcessor } from './BaseEnvironmentProcessor';
 import type { EnvironmentPluginHost } from './EnvironmentPluginHost';
 import { WeatherDataService, WeatherCodeBlockSettings, WeatherData, WeatherCodeBlockDefaultSettings } from '../weather/WeatherDataService';
 import { WeatherResponse } from '../weather/OpenMeteoApiService';
-import { getWeatherEmoji, getWeatherDescription, getWeatherSeverityClass, getTimeAwareWeatherEmoji } from '../weather/WeatherCodeUtilities';
+import { weatherCodeOrNull, getWeatherEmoji, getWeatherDescription, getWeatherSeverityClass, getTimeAwareWeatherEmoji } from '../weather/WeatherCodeUtilities';
 import { getDateStringInTimezone, formatTimeForDisplay, formatDateForDisplay, formatWeekday, formatMonthDay } from '../utilities/DateTimeUtilities';
 import { buildTimeSeriesDaysData, findNowIndex, type TimeResolution } from './WeatherTimeSeriesViewModel';
 import { renderSettingsTraceIfRequested } from './SettingsDebugTrace';
@@ -44,7 +45,7 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
   async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
     const mode = this.parseMode(source);
 
-    await this.renderCodeBlock(source, el, ctx, {
+    await this.renderCodeBlock(el, ctx, {
       errorMessage: 'Failed to load weather data',
       refreshLabel: 'Refresh weather',
       onError: (error) => logger.scope('Weather').warn('Weather failed to load', error),
@@ -57,11 +58,11 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
         this.clearOutput(el);
         const container = _placesDom.createDiv(el, `weather-${mode}-wrapper`);
 
-        this.renderForMode(container, mode, weatherData, settings, ctx, source);
+        this.renderForMode(container, mode, weatherData, settings);
         renderFreshnessIndicator(container, weatherData.metadata);
         renderSettingsTraceIfRequested(container, source, ctx, this.plugin, `places-weather (${mode})`, WeatherCodeBlockDefaultSettings, settings);
 
-        return container;
+        return this.createButtonContainer(container);
       }
     });
   }
@@ -145,47 +146,34 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
     }
   }
 
-  private renderForMode(el: HTMLElement, mode: WeatherMode, weatherData: WeatherData, settings: WeatherCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
+  private renderForMode(el: HTMLElement, mode: WeatherMode, weatherData: WeatherData, settings: WeatherCodeBlockSettings): void {
     switch (mode) {
       case 'current':
-        this.renderCurrentMode(el, weatherData, settings, ctx, source);
+        this.renderCurrentMode(el, weatherData, settings);
         break;
       case 'minutely15':
-        this.renderTimeSeriesMode(el, weatherData, settings, ctx, source, 'minutely15');
+        this.renderTimeSeriesMode(el, weatherData, settings, 'minutely15');
         break;
       case 'hourly':
-        this.renderTimeSeriesMode(el, weatherData, settings, ctx, source, 'hourly');
+        this.renderTimeSeriesMode(el, weatherData, settings, 'hourly');
         break;
       case 'daily':
-        this.renderDailyMode(el, weatherData, settings, ctx, source);
+        this.renderDailyMode(el, weatherData, settings);
         break;
     }
   }
 
-  private renderCurrentMode(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
-    this.clearOutput(el);
+  private renderCurrentMode(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings): void {
     _placesDom.addClass(el, 'weather-current-container');
 
     const response = weatherData.responses[0];
 
     if (!response.current) {
-      this.renderError(el, {
-        message: 'No current weather data available',
-        ctx,
-        source,
-        onRefresh: async () => {
-          const freshData = await this.fetchDataForMode('current', { ...settings, forceRefresh: true });
-
-          this.renderCurrentMode(el, freshData, settings, ctx, source);
-        },
-        refreshLabel: 'Refresh weather'
-      });
-
-      return;
+      throw new Error('No current weather data available');
     }
 
     const current = response.current;
-    const weatherCode = typeof current.weather_code === 'number' ? current.weather_code : 0;
+    const weatherCode = weatherCodeOrNull(current.weather_code);
     const severityClass = getWeatherSeverityClass(weatherCode);
 
     const sunrise = seriesDate(response.daily, 'sunrise', 0);
@@ -272,11 +260,11 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
       const parts: string[] = [];
 
       if (nextHourAmount > 0) {
-        parts.push(`${nextHourAmount.toFixed(1)}${precipUnit} next hr`);
+        parts.push(`${formatPrecipitationAmount(nextHourAmount, settings.units, precipUnit)} next hr`);
       }
 
       if (todayTotal > 0) {
-        parts.push(`${todayTotal.toFixed(1)}${precipUnit} today`);
+        parts.push(`${formatPrecipitationAmount(todayTotal, settings.units, precipUnit)} today`);
       }
 
       _placesDom.setText(_placesDom.createSpan(precipDiv, 'weather-detail-value'), parts.join(', '));
@@ -303,12 +291,9 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
     const attributionDiv = _placesDom.createDiv(detailsSection, 'weather-attribution');
 
     appendOpenMeteoAttribution(attributionDiv);
-
-    this.addRefreshButton(el, 'current', ctx, source, settings);
   }
 
-  private renderTimeSeriesMode(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput, resolution: TimeResolution): void {
-    this.clearOutput(el);
+  private renderTimeSeriesMode(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings, resolution: TimeResolution): void {
     _placesDom.addClass(el, 'weather-hourly-container');
 
     const response = weatherData.responses[0];
@@ -319,19 +304,7 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
         ? 'No 15-minute forecast data available for this region'
         : 'No hourly weather data available';
 
-      this.renderError(el, {
-        message: errorMsg,
-        ctx,
-        source,
-        onRefresh: async () => {
-          const freshData = await this.fetchDataForMode(resolution, { ...settings, forceRefresh: true });
-
-          this.renderTimeSeriesMode(el, freshData, settings, ctx, source, resolution);
-        },
-        refreshLabel: 'Refresh weather'
-      });
-
-      return;
+      throw new Error(errorMsg);
     }
 
     const timezone = response.timezone;
@@ -343,19 +316,7 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
     const days = buildTimeSeriesDaysData(weatherData, settings, resolution);
 
     if (days.length === 0) {
-      this.renderError(el, {
-        message: 'No weather data available for the specified time range',
-        ctx,
-        source,
-        onRefresh: async () => {
-          const freshData = await this.fetchDataForMode(resolution, { ...settings, forceRefresh: true });
-
-          this.renderTimeSeriesMode(el, freshData, settings, ctx, source, resolution);
-        },
-        refreshLabel: 'Refresh weather'
-      });
-
-      return;
+      throw new Error('No weather data available for the specified time range');
     }
 
     days.forEach((day, index) => {
@@ -395,7 +356,7 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
         }
 
         if (day.precipSum !== null && day.precipSum > 0) {
-          _placesDom.setText(_placesDom.createSpan(summarySpan, 'weather-day-precip-total'), `💧${day.precipSum.toFixed(1)}${precipUnit}`);
+          _placesDom.setText(_placesDom.createSpan(summarySpan, 'weather-day-precip-total'), `💧${formatPrecipitationAmount(day.precipSum, settings.units, precipUnit)}`);
         }
       }
 
@@ -439,7 +400,7 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
           const precipDiv = _placesDom.createDiv(slotCard, 'weather-day-hour-precip');
 
           if (hasPrecipAmt) {
-            _placesDom.setText(_placesDom.createSpan(precipDiv, 'weather-precip-amount'), `${slot.precipAmount!.toFixed(2)}${precipUnit}`);
+            _placesDom.setText(_placesDom.createSpan(precipDiv, 'weather-precip-amount'), `${formatPrecipitationAmount(slot.precipAmount!, settings.units, precipUnit)}`);
           }
 
           _placesDom.setText(_placesDom.createSpan(precipDiv, 'weather-precip-icon'), '💧');
@@ -453,35 +414,21 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
 
     const attribution = _placesDom.createDiv(el, 'weather-attribution');
 
+    if (response.historicalSource) _placesDom.setText(_placesDom.createSpan(attribution, "weather-history-source"), response.historicalSource);
     if (isSeasonal) {
       this.createSeasonalEstimateBadge(attribution, seasonalDetail, 'weather-seasonal-attribution-badge');
     }
 
     appendOpenMeteoAttribution(attribution);
-
-    this.addRefreshButton(el, resolution, ctx, source, settings);
   }
 
-  private renderDailyMode(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
-    this.clearOutput(el);
+  private renderDailyMode(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings): void {
     _placesDom.addClass(el, 'weather-forecast-container');
 
     const response = weatherData.responses[0];
 
     if (!response.daily || !response.daily.time) {
-      this.renderError(el, {
-        message: 'No forecast data available',
-        ctx,
-        source,
-        onRefresh: async () => {
-          const freshData = await this.fetchDataForMode('daily', { ...settings, forceRefresh: true });
-
-          this.renderDailyMode(el, freshData, settings, ctx, source);
-        },
-        refreshLabel: 'Refresh weather'
-      });
-
-      return;
+      throw new Error('No forecast data available');
     }
 
     const isSeasonal = weatherData.metadata.isSeasonalForecast === true;
@@ -498,8 +445,7 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
 
     for (let i = 0; i < times.length; i++) {
       const date = times[i];
-      const rawWeatherCode = seriesNumber(daily, 'weather_code', i);
-      const weatherCode = rawWeatherCode ?? 0;
+      const weatherCode = weatherCodeOrNull(daily.weather_code?.[i]);
       const tempMax = seriesNumber(daily, 'temperature_2m_max', i);
       const tempMin = seriesNumber(daily, 'temperature_2m_min', i);
       const precipitationSum = seriesNumber(daily, 'precipitation_sum', i) ?? 0;
@@ -556,7 +502,7 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
         const precipDiv = _placesDom.createDiv(card, 'weather-forecast-precip');
 
         if (hasPrecipAmount) {
-          _placesDom.setText(_placesDom.createSpan(precipDiv, 'weather-precip-amount'), `${precipAmount.toFixed(1)}${precipUnit}`);
+          _placesDom.setText(_placesDom.createSpan(precipDiv, 'weather-precip-amount'), `${formatPrecipitationAmount(precipAmount, settings.units, precipUnit)}`);
         }
 
         const precipIcon = snowfallSum > precipitationSum ? '❄️' : '💧';
@@ -583,29 +529,12 @@ export class WeatherProcessor extends BaseEnvironmentProcessor {
 
     const attribution = _placesDom.createDiv(el, 'weather-attribution');
 
+    if (response.historicalSource) _placesDom.setText(_placesDom.createSpan(attribution, "weather-history-source"), response.historicalSource);
     if (isSeasonal) {
       this.createSeasonalEstimateBadge(attribution, seasonalDetail, 'weather-seasonal-attribution-badge');
     }
 
     appendOpenMeteoAttribution(attribution);
-
-    this.addRefreshButton(el, 'daily', ctx, source, settings);
-  }
-
-  private addRefreshButton(el: HTMLElement, mode: WeatherMode, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput, settings: WeatherCodeBlockSettings): void {
-    this.addFloatingRefreshButton(el, {
-      label: 'Refresh weather',
-      ctx,
-      source,
-      onError: (error) => logger.scope('Weather').warn('Weather refresh failed', error),
-      onRefresh: async () => {
-        const refreshSettings = { ...settings, forceRefresh: true };
-        const weatherData = await this.fetchDataForMode(mode, refreshSettings);
-
-        this.renderForMode(el, mode, weatherData, refreshSettings, ctx, source);
-        renderFreshnessIndicator(el, weatherData.metadata);
-      }
-    });
   }
 
   private renderTrendSparkline(container: HTMLElement, response: WeatherResponse, settings: WeatherCodeBlockSettings): void {

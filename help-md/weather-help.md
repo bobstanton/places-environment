@@ -11,7 +11,7 @@ Weather blocks use the [Open-Meteo API](https://open-meteo.com).
 
 ## Available code blocks
 
-| Code Block                      | Description                                                      |
+| Code block                      | Description                                                      |
 | ------------------------------- | ---------------------------------------------------------------- |
 | `places-weather`                | Weather display with mode: current, minutely15, hourly, or daily |
 | `places-weather-chart`          | Display hourly weather data as an interactive chart              |
@@ -168,7 +168,7 @@ Common variables:
 | Atmosphere    | relative_humidity_2m, surface_pressure, cloud_cover |
 | Condition     | weather_code (WMO codes with emoji support)         |
 
-For a complete list of variables, see the [Open-Meteo API Documentation](https://open-meteo.com/en/docs).
+For a complete list of variables, see the [Open-Meteo API documentation](https://open-meteo.com/en/docs).
 
 ## VaultQuery
 

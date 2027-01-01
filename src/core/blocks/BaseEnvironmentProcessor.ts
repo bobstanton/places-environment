@@ -1,9 +1,8 @@
-import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
 import type { EnvironmentPluginHost } from './EnvironmentPluginHost';
 import { NamedCoordinate, parseNamedCoordinate } from "places-shared/geo";
-import { getErrorMessage, renderError as sharedRenderError } from "places-shared/utils";
+import { renderError as sharedRenderError } from "places-shared/utils";
 import { createFloatingRefreshButton, beginLoading } from "places-shared/ui";
 import { CodeBlockReader } from "places-shared/settings";
 
@@ -11,28 +10,10 @@ interface Disposable {
   destroy(): void;
 }
 
-export interface RenderErrorOptions {
-  message: string;
-  ctx?: MarkdownPostProcessorContext;
-  source?: ExtensionBlockInput;
-  onRefresh?: () => Promise<void>;
-  refreshLabel?: string;
-}
-
 export interface CodeBlockRenderOptions {
   errorMessage: string;
   refreshLabel: string;
-  render: (forceRefresh: boolean) => Promise<HTMLElement>;
-  onError?: (error: unknown) => void;
-}
-
-export interface RefreshButtonOptions {
-  label: string;
-  buttonContainer?: HTMLElement;
-  errorEl?: HTMLElement;
-  ctx?: MarkdownPostProcessorContext;
-  source?: ExtensionBlockInput;
-  onRefresh: () => Promise<void>;
+  render: (forceRefresh: boolean) => Promise<HTMLElement | undefined>;
   onError?: (error: unknown) => void;
 }
 
@@ -80,80 +61,50 @@ export abstract class BaseEnvironmentProcessor {
     this.plugin = plugin;
   }
 
-  protected renderError(el: HTMLElement, options: RenderErrorOptions): void {
-    const { message, ctx, source, onRefresh, refreshLabel = 'Refresh' } = options;
-
-    this.clearOutput(el);
-    _placesDom.removeClass(el, 'places-loading');
-
-    const errorContainer = sharedRenderError(el, { icon: '⚠️', title: 'Error', message });
-
-    if (onRefresh) {
-      const buttonContainer = _placesDom.createDiv(errorContainer, 'places-floating-buttons');
-
-      createFloatingRefreshButton({
-        buttonContainer,
-        registerActions: ctx ? container => this.plugin.registerActions?.(container, ctx) : undefined,
-        ariaLabel: refreshLabel,
-        onRefresh,
-        onError: (error) => {
-          this.renderError(el, {
-            message: getErrorMessage(error),
-            ctx,
-            source,
-            onRefresh,
-            refreshLabel
-          });
-        }
-      });
-    }
-  }
-
-  protected async renderCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext, options: CodeBlockRenderOptions): Promise<void> {
-    const renderFresh = async (forceRefresh: boolean): Promise<void> => {
-      const loading = beginLoading(el, { reserveSpace: true });
-
-      this.plugin.registerCleanup(el, ctx, loading.remove);
+  protected async renderCodeBlock(el: HTMLElement, ctx: MarkdownPostProcessorContext, options: CodeBlockRenderOptions): Promise<void> {
+    const render = async (forceRefresh: boolean): Promise<void> => {
+      let buttons: HTMLElement | undefined;
 
       try {
-        await options.render(forceRefresh);
-      } finally {
-        loading.remove();
+        buttons = await options.render(forceRefresh);
+      } catch (error) {
+        options.onError?.(error);
+        this.clearOutput(el);
+        const message = error instanceof Error ? error.message : options.errorMessage;
+        const container = sharedRenderError(el, { icon: '⚠️', title: 'Error', message });
+
+        buttons = this.createButtonContainer(container);
+      }
+
+      if (buttons) {
+        this.addFloatingRefreshButton(buttons, { ctx, label: options.refreshLabel, onRefresh: () => render(true) });
       }
     };
 
+    const loading = beginLoading(el, { reserveSpace: true });
+
+    this.plugin.registerCleanup(el, ctx, loading.remove);
     try {
-      await renderFresh(false);
-    } catch (error) {
-      options.onError?.(error);
-      this.renderError(el, {
-        message: error instanceof Error ? error.message : options.errorMessage,
-        ctx,
-        source,
-        onRefresh: () => renderFresh(true),
-        refreshLabel: options.refreshLabel
-      });
+      await render(false);
+    } finally {
+      loading.remove();
     }
   }
 
-  protected addFloatingRefreshButton(el: HTMLElement, options: RefreshButtonOptions): HTMLElement {
-    const buttonContainer = options.buttonContainer ?? _placesDom.createDiv(el, 'places-floating-buttons');
+  protected createButtonContainer(container: HTMLElement): HTMLElement {
+    return _placesDom.createDiv(container, 'places-floating-buttons');
+  }
 
+  protected addFloatingRefreshButton(buttonContainer: HTMLElement, options: {
+    ctx: MarkdownPostProcessorContext;
+    label: string;
+    onRefresh: () => Promise<void>;
+  }): HTMLElement {
     return createFloatingRefreshButton({
       buttonContainer,
-      registerActions: options.ctx ? container => this.plugin.registerActions?.(container, options.ctx!) : undefined,
+      registerActions: container => this.plugin.registerActions?.(container, options.ctx),
       ariaLabel: options.label,
       onRefresh: options.onRefresh,
-      onError: (error) => {
-        options.onError?.(error);
-        this.renderError(options.errorEl ?? el, {
-          message: getErrorMessage(error),
-          ctx: options.ctx,
-          source: options.source,
-          onRefresh: options.onRefresh,
-          refreshLabel: options.label
-        });
-      }
     });
   }
 

@@ -11,8 +11,8 @@ export function renderProviderTables(container: HTMLElement): void {
     _placesDom.createElement(_placesDom.createElement(container, 'h3'), 'code', { text: definition.name });
     if (definition.description) _placesDom.createElement(container, 'p', { text: definition.description });
 
-    const wrapper = _placesDom.createDiv(container, 'places-environment-help-table-wrapper');
-    const table = _placesDom.createElement(wrapper, 'table', { cls: 'places-environment-help-table' });
+    const wrapper = _placesDom.createDiv(container, 'places-help-table-wrapper');
+    const table = _placesDom.createElement(wrapper, 'table', { cls: 'places-help-table' });
     const head = _placesDom.createElement(_placesDom.createElement(table, 'thead'), 'tr');
 
     for (const label of ['Column', 'Type', 'Notes']) _placesDom.createElement(head, 'th', { text: label });

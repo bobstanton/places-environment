@@ -95,6 +95,6 @@ Common hourly variables for charting:
 - `surface_pressure` - Surface air pressure
 - `weather_code` - WMO weather condition code
 
-For the complete list, see [Open-Meteo Hourly Variables](https://open-meteo.com/en/docs).
+For the complete list, see [Open-Meteo hourly variables](https://open-meteo.com/en/docs).
 
 

@@ -1,3 +1,4 @@
+import { formatPrecipitationAmount } from '../weather/WeatherUnits';
 import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { RenderLifetime as Component, type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
@@ -47,19 +48,19 @@ export class WeatherTemplateProcessor extends BaseEnvironmentProcessor {
     this.renderDisposers.set(el, dispose);
     this.plugin.registerCleanup(el, ctx, dispose);
 
-    const render = async (forceRefresh: boolean): Promise<HTMLElement> => {
-      if (disposed) return el;
+    const render = async (forceRefresh: boolean): Promise<HTMLElement | undefined> => {
+      if (disposed) return;
       const version = ++generation;
       const isCurrent = (): boolean => !disposed && generation === version;
 
       try {
         const { settings, template } = await this.parseSourceWithTemplate(source, ctx);
 
-        if (!isCurrent()) return el;
+        if (!isCurrent()) return;
         settings.forceRefresh = forceRefresh;
         const weatherData = await this.weatherDataService.getWeatherData(settings);
 
-        if (!isCurrent()) return el;
+        if (!isCurrent()) return;
         component?.unload();
         component = undefined;
         this.clearOutput(el);
@@ -69,18 +70,13 @@ export class WeatherTemplateProcessor extends BaseEnvironmentProcessor {
         owner.load();
         component = owner;
         await this.renderTemplate(container, weatherData, settings, template, ctx, owner, isCurrent);
-        if (!isCurrent()) return el;
+        if (!isCurrent()) return;
         renderFreshnessIndicator(container, weatherData.metadata);
         renderSettingsTraceIfRequested(container, source, ctx, this.plugin, 'places-weather-template', WeatherCodeBlockDefaultSettings, settings);
-        this.addFloatingRefreshButton(container, {
-          label: 'Refresh template', ctx, source,
-          errorEl: el,
-          onRefresh: async () => { await render(true); },
-        });
 
-        return container;
+        return this.createButtonContainer(container);
       } catch (error) {
-        if (!isCurrent()) return el;
+        if (!isCurrent()) return;
         component?.unload();
         component = undefined;
 
@@ -88,7 +84,7 @@ export class WeatherTemplateProcessor extends BaseEnvironmentProcessor {
       }
     };
 
-    await this.renderCodeBlock(source, el, ctx, {
+    await this.renderCodeBlock(el, ctx, {
       errorMessage: 'Failed to render weather template', refreshLabel: 'Refresh template', render,
     });
   }
@@ -209,11 +205,7 @@ export class WeatherTemplateProcessor extends BaseEnvironmentProcessor {
         return `${Math.round(v)} ${symbol}`;
       },
 
-      formatPrecip: (v: number) => {
-        const symbol = units === 'imperial' ? 'in' : 'mm';
-
-        return `${v.toFixed(1)} ${symbol}`;
-      },
+      formatPrecip: (v: number) => formatPrecipitationAmount(v, units),
 
       weatherEmoji: getWeatherEmoji,
       weatherDescription: getWeatherDescription,

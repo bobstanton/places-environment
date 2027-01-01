@@ -1,11 +1,11 @@
-import { DecodedDataCache } from '../services/DecodedDataCache';
-import { ENVIRONMENT_BLOCK_SYNTAX, SYNCED_CACHE_KEYS, type EnvironmentHost, type EnvironmentCacheEntry } from '../services/EnvironmentHost';
+import { DecodedDataCache, validatedEntry, withFreshness } from '../services/DecodedDataCache';
+import { ENVIRONMENT_BLOCK_SYNTAX, SYNCED_CACHE_KEYS, type EnvironmentHost } from '../services/EnvironmentHost';
 import { OpenMeteoApiService, WeatherResponse, WeatherRequest, NamedCoordinate, CellSelection } from './OpenMeteoApiService';
 import { providerExpiresAt } from './VaultQueryProviderShared';
 import { SeasonalApiService, type SeasonalJsonFetcher } from './SeasonalApiService';
 import { UnitsSystem } from "places-shared/units";
 import { CACHE_DEFAULT, CodeBlockReader, cachePolicyRetention, describeCachePolicy, isCacheEntryStale, parseBoolean, parseCacheSetting, parseEnumWithDefault, parseIntWithBounds, parseList, parseCoordinateList, parseTime, DateParser, type CachePolicy } from "places-shared/settings";
-import { getErrorMessage, CacheTTL, getTTLForDateRange, formatCoordinates, buildCacheKey, logger } from "places-shared/utils";
+import { isRecord, isFiniteNumber, isText, isOneOf, getErrorMessage, CacheTTL, getTTLForDateRange, formatCoordinates, buildCacheKey, logger } from "places-shared/utils";
 
 function weatherLog(outcome: string, cacheKey: string, settings: { cachePolicy: CachePolicy; forceRefresh?: boolean }, detail: Record<string, unknown> = {}): void {
   logger.scope('Weather').debug(`weather ${outcome}`, {
@@ -68,6 +68,7 @@ export interface WeatherData {
 type CompressedWeatherSeries = { t: number[] } & Record<string, (number | null)[]>;
 
 interface CompressedWeatherResponse {
+  history?: string;
   c: { lat: number; lon: number; n?: string };
   tz: string;
   tza: string;
@@ -89,6 +90,24 @@ interface CompressedWeatherData {
   };
 }
 
+function isWeatherSeries(value: unknown): value is CompressedWeatherSeries {
+  return isRecord(value) && Array.isArray(value.t) && value.t.every(isFiniteNumber)
+    && Object.values(value).every(column => Array.isArray(column) && column.every(item => item === null || isFiniteNumber(item)));
+}
+
+function isCompressedWeatherData(value: unknown): value is CompressedWeatherData {
+  if (!isRecord(value) || !isRecord(value.m) || !Array.isArray(value.r)) return false;
+  const { m, r } = value;
+
+  return isText(m.rd) && (m.sd === undefined || isText(m.sd)) && (m.ed === undefined || isText(m.ed))
+    && isOneOf(['imperial', 'metric'], m.u) && (m.sf === undefined || typeof m.sf === 'boolean')
+    && r.every(row => isRecord(row) && isRecord(row.c) && isFiniteNumber(row.c.lat) && isFiniteNumber(row.c.lon)
+      && (row.c.n === undefined || isText(row.c.n)) && (row.history === undefined || isText(row.history))
+      && isText(row.tz) && isText(row.tza) && isFiniteNumber(row.utc)
+      && (row.cur === undefined || (isRecord(row.cur) && Object.values(row.cur).every(item => isText(item) || isFiniteNumber(item))))
+      && [row.m15, row.hr, row.dy].every(series => series === undefined || isWeatherSeries(series)));
+}
+
 const FORECAST_WINDOW_DAYS = 16;
 const ECMWF_SEASONAL_DAILY_WINDOW_DAYS = 46;
 const FAILED_REFRESH_RETRY_MS = 30_000;
@@ -99,7 +118,6 @@ export class WeatherDataService {
   private openMeteoService: OpenMeteoApiService;
   private seasonalApiService: SeasonalApiService;
   private plugin: WeatherHost;
-  private inFlightRequests = new Map<string, Promise<WeatherData>>();
   private failedRefreshes = new Map<string, { cachedAt: number; attempts: number; retryAt: number }>();
 
   constructor(plugin: WeatherHost) {
@@ -209,14 +227,7 @@ export class WeatherDataService {
       : CacheTTL.DAYS_7;
   }
 
-  private withFreshness(data: WeatherData, retrievedAt: number, servedStale: boolean): WeatherData {
-    data.metadata.retrievedAt = retrievedAt;
-    data.metadata.servedStale = servedStale;
-
-    return data;
-  }
-
-  private decodedCache = new DecodedDataCache<WeatherData>(data => this.decompressWeatherData(data as CompressedWeatherData));
+  private decodedCache = new DecodedDataCache<WeatherData, CompressedWeatherData>(data => this.decompressWeatherData(data));
 
   private isCacheStale(cachedTimestamp: number, settings: WeatherCodeBlockSettings): boolean {
     return isCacheEntryStale(settings.cachePolicy, cachedTimestamp, this.getDefaultMaxAgeMs(settings));
@@ -244,16 +255,16 @@ export class WeatherDataService {
 
   async getWeatherData(settings: WeatherCodeBlockSettings): Promise<WeatherData> {
     const cacheKey = this.generateCacheKey(settings);
-    let staleCachedEntry: EnvironmentCacheEntry | null = null;
+    let staleCachedEntry = null;
 
     if (settings.cachePolicy.enabled) {
-      const cachedEntry = this.plugin.get(cacheKey, cachePolicyRetention(settings.cachePolicy));
+      const cachedEntry = validatedEntry(this.plugin.get(cacheKey, cachePolicyRetention(settings.cachePolicy)), isCompressedWeatherData);
 
       if (!settings.forceRefresh && cachedEntry !== null && !this.isCacheStale(cachedEntry.t, settings)) {
         this.failedRefreshes.delete(cacheKey);
         weatherLog('served from cache', cacheKey, settings, { cachedAt: new Date(cachedEntry.t).toISOString() });
 
-        return this.withFreshness(this.decodedCache.read(cacheKey, cachedEntry), cachedEntry.t, false);
+        return withFreshness(this.decodedCache.read(cacheKey, cachedEntry), cachedEntry.t, false);
       }
 
       const failed = this.failedRefreshes.get(cacheKey);
@@ -263,36 +274,47 @@ export class WeatherDataService {
           cachedAt: new Date(cachedEntry.t).toISOString(), retryAt: new Date(failed.retryAt).toISOString(),
         });
 
-        return this.withFreshness(this.decodedCache.read(cacheKey, cachedEntry), cachedEntry.t, true);
+        return withFreshness(this.decodedCache.read(cacheKey, cachedEntry), cachedEntry.t, true);
       }
 
       staleCachedEntry = cachedEntry;
     }
 
-    const inFlightRequest = this.inFlightRequests.get(cacheKey);
+    return this.decodedCache.refresh(cacheKey, staleCachedEntry, {
+      onJoin: () => weatherLog('joining in-flight request', cacheKey, settings),
+      load: async () => {
+        weatherLog('fetching', cacheKey, settings, {
+          ...(staleCachedEntry ? { replacing: new Date(staleCachedEntry.t).toISOString() } : {}),
+        });
+        const data = await this.fetchWeatherData(settings);
 
-    if (inFlightRequest !== undefined) {
-      weatherLog('joining in-flight request', cacheKey, settings);
+        this.failedRefreshes.delete(cacheKey);
 
-      return inFlightRequest;
-    }
+        return data;
+      },
+      save: settings.cachePolicy.enabled ? async data => {
+        await this.plugin.set(cacheKey, this.compressWeatherData(data), cachePolicyRetention(settings.cachePolicy));
+        weatherLog('cached', cacheKey, settings, { replaced: staleCachedEntry !== null });
+      } : undefined,
+      onStale: (cachedAt, error) => {
+        const previous = this.failedRefreshes.get(cacheKey);
+        const attempts = previous?.cachedAt === cachedAt ? Math.min(previous.attempts + 1, 6) : 1;
+        const retryAt = Date.now() + Math.min(FAILED_REFRESH_RETRY_MS * 2 ** (attempts - 1), FAILED_REFRESH_MAX_RETRY_MS);
 
-    weatherLog('fetching', cacheKey, settings, {
-      ...(staleCachedEntry ? { replacing: new Date(staleCachedEntry.t).toISOString() } : {}),
+        this.failedRefreshes.delete(cacheKey);
+        this.failedRefreshes.set(cacheKey, { cachedAt, attempts, retryAt });
+        if (this.failedRefreshes.size > MAX_FAILED_REFRESHES) this.failedRefreshes.delete(this.failedRefreshes.keys().next().value!);
+        logger.scope('Weather').warn('Weather fetch failed; using stale cached data', {
+          cacheKey,
+          cachedAt: new Date(cachedAt).toISOString(),
+          retryAt: new Date(retryAt).toISOString(),
+          error: getErrorMessage(error)
+        });
+      },
     });
-
-    const requestPromise = this.fetchAndCacheWeatherData(settings, cacheKey, staleCachedEntry);
-
-    this.inFlightRequests.set(cacheKey, requestPromise);
-
-    try {
-      return await requestPromise;
-    } finally {
-      if (this.inFlightRequests.get(cacheKey) === requestPromise) this.inFlightRequests.delete(cacheKey);
-    }
   }
 
-  private async fetchAndCacheWeatherData(settings: WeatherCodeBlockSettings, cacheKey: string, staleCachedEntry: EnvironmentCacheEntry | null): Promise<WeatherData> {
+  private async fetchWeatherData(settings: WeatherCodeBlockSettings): Promise<WeatherData> {
     const useSeasonalApi =
       this.isSeasonalRequired(settings.endDate) &&
       ((settings.daily?.length ?? 0) > 0 || (settings.hourly?.length ?? 0) > 0) &&
@@ -300,68 +322,30 @@ export class WeatherDataService {
       !settings.minutely15?.length;
 
     const request = this.normalizeRequest(settings);
-    let responses: WeatherResponse[];
-    let isSeasonalForecast = false;
+    const responses = useSeasonalApi
+      ? await this.seasonalApiService.getSeasonal({
+        ...(request.origin ? { origin: request.origin } : {}),
+        coordinates: request.coordinates,
+        hourly: request.hourly,
+        daily: request.daily,
+        startDate: request.startDate,
+        endDate: request.endDate,
+        units: request.units,
+        cellSelection: request.cellSelection,
+      })
+      : await this.openMeteoService.getWeather(request);
 
-    try {
-      if (useSeasonalApi) {
-        responses = await this.seasonalApiService.getSeasonal({
-          ...(request.origin ? { origin: request.origin } : {}),
-          coordinates: request.coordinates,
-          hourly: request.hourly,
-          daily: request.daily,
-          startDate: request.startDate,
-          endDate: request.endDate,
-          units: request.units,
-          cellSelection: request.cellSelection,
-        });
-        isSeasonalForecast = true;
-      } else {
-        responses = await this.openMeteoService.getWeather(request);
-      }
-    } catch (error) {
-      if (staleCachedEntry !== null) {
-        const previous = this.failedRefreshes.get(cacheKey);
-        const attempts = previous?.cachedAt === staleCachedEntry.t ? Math.min(previous.attempts + 1, 6) : 1;
-        const retryAt = Date.now() + Math.min(FAILED_REFRESH_RETRY_MS * 2 ** (attempts - 1), FAILED_REFRESH_MAX_RETRY_MS);
-
-        this.failedRefreshes.delete(cacheKey);
-        this.failedRefreshes.set(cacheKey, { cachedAt: staleCachedEntry.t, attempts, retryAt });
-        if (this.failedRefreshes.size > MAX_FAILED_REFRESHES) this.failedRefreshes.delete(this.failedRefreshes.keys().next().value!);
-        logger.scope('Weather').warn('Weather fetch failed; using stale cached data', {
-          cacheKey,
-          cachedAt: new Date(staleCachedEntry.t).toISOString(),
-          retryAt: new Date(retryAt).toISOString(),
-          error: getErrorMessage(error)
-        });
-
-        return this.withFreshness(this.decodedCache.read(cacheKey, staleCachedEntry), staleCachedEntry.t, true);
-      }
-
-      throw error;
-    }
-
-    this.failedRefreshes.delete(cacheKey);
-    const weatherData: WeatherData = {
+    return {
       responses,
       metadata: {
         requestDate: new Date().toISOString(),
         startDate: request.startDate ?? undefined,
         endDate: request.endDate ?? undefined,
         units: settings.units,
-        isSeasonalForecast,
+        isSeasonalForecast: useSeasonalApi,
         retrievedAt: Date.now(),
       }
     };
-
-    if (settings.cachePolicy.enabled) {
-      const compressedData = this.compressWeatherData(weatherData);
-
-      await this.plugin.set(cacheKey, compressedData, cachePolicyRetention(settings.cachePolicy));
-      weatherLog('cached', cacheKey, settings, { replaced: staleCachedEntry !== null });
-    }
-
-    return weatherData;
   }
 
   async getHourlyForecast(settings: WeatherCodeBlockSettings): Promise<WeatherData> {
@@ -384,9 +368,10 @@ export class WeatherDataService {
     return buildCacheKey(
       SYNCED_CACHE_KEYS.weather,
       coordsKey,
-      `${startDate}-${endDate}`,
+      `${startDate < DateParser.formatDateISO(new Date()) ? "history-" : ""}${startDate}-${endDate}`,
       variables,
       settings.units,
+      settings.cellSelection,
       `d${settings.days}`
     );
   }
@@ -399,6 +384,7 @@ export class WeatherDataService {
           lon: resp.coordinates.longitude,
           n: resp.coordinates.name
         },
+        history: resp.historicalSource,
         tz: resp.timezone,
         tza: resp.timezoneAbbreviation,
         utc: resp.utcOffsetSeconds,
@@ -456,6 +442,7 @@ export class WeatherDataService {
             longitude: resp.c.lon,
             name: resp.c.n
           },
+          historicalSource: resp.history,
           timezone: resp.tz,
           timezoneAbbreviation: resp.tza,
           utcOffsetSeconds: resp.utc,

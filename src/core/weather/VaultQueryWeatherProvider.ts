@@ -1,3 +1,4 @@
+import { formatPrecipitationAmount } from './WeatherUnits';
 import { weatherVariableDetail, CELL_SELECTION_DETAILS } from './WeatherVariableDetails';
 import { VALUE_DETAILS, CACHE_VALUE_SUGGESTIONS, type CodeBlockReader } from "places-shared/settings";
 import { parseProviderBlock, locationString, textColumn, integerColumn, realColumn, parseRequestedTableList, refreshesFromSource, sharedValueCompletions } from './VaultQueryProviderShared';
@@ -13,7 +14,7 @@ import type {
   VaultQueryTableProvider,
 } from 'vaultquery/provider-types';
 import type { WeatherCodeBlockSettings, WeatherData, WeatherDataService } from './WeatherDataService';
-import { getWeatherDescription, getWeatherEmoji } from './WeatherCodeUtilities';
+import { getWeatherDescription, getWeatherEmoji, weatherCodeOrNull } from './WeatherCodeUtilities';
 
 const PLACES_WEATHER_PROVIDER_ID = 'places-environment.weather';
 
@@ -42,6 +43,47 @@ const DEFAULT_HOURLY_VARIABLES = [
   'wind_speed_10m',
 ];
 
+const DAILY_VARIABLES = [
+  'weather_code',
+  'temperature_2m_max',
+  'temperature_2m_min',
+  'apparent_temperature_max',
+  'apparent_temperature_min',
+  'precipitation_sum',
+  'precipitation_probability_max',
+  'rain_sum',
+  'showers_sum',
+  'snowfall_sum',
+  'wind_speed_10m_max',
+  'wind_gusts_10m_max',
+  'wind_direction_10m_dominant',
+  'sunrise',
+  'sunset',
+] as const;
+
+const DAILY_FIELDS = DAILY_VARIABLES.filter(field => field !== 'weather_code');
+
+const HOURLY_VARIABLES = [
+  'temperature_2m',
+  'apparent_temperature',
+  'dew_point_2m',
+  'relative_humidity_2m',
+  'weather_code',
+  'precipitation',
+  'precipitation_probability',
+  'rain',
+  'showers',
+  'snowfall',
+  'snow_depth',
+  'surface_pressure',
+  'cloud_cover',
+  'wind_speed_10m',
+  'wind_direction_10m',
+  'wind_gusts_10m',
+] as const;
+
+const HOURLY_FIELDS = HOURLY_VARIABLES.filter(field => field !== 'weather_code');
+
 const WEATHER_COMPLETIONS: ProviderDefinitionCompletionConfig = {
   keys: [
     { label: 'id', detail: "Required identifier for the materialized definition" },
@@ -65,41 +107,8 @@ const WEATHER_COMPLETIONS: ProviderDefinitionCompletionConfig = {
       { label: 'daily', detail: 'Default unless only hourly fields are requested · Populate weather_daily' },
       { label: 'hourly', detail: 'Populate weather_hourly' },
     ],
-    daily: [
-      'weather_code',
-      'temperature_2m_max',
-      'temperature_2m_min',
-      'apparent_temperature_max',
-      'apparent_temperature_min',
-      'precipitation_sum',
-      'precipitation_probability_max',
-      'rain_sum',
-      'showers_sum',
-      'snowfall_sum',
-      'wind_speed_10m_max',
-      'wind_gusts_10m_max',
-      'wind_direction_10m_dominant',
-      'sunrise',
-      'sunset',
-    ].map(label => ({ label, detail: weatherVariableDetail(label) })),
-    hourly: [
-      'temperature_2m',
-      'apparent_temperature',
-      'dew_point_2m',
-      'relative_humidity_2m',
-      'weather_code',
-      'precipitation',
-      'precipitation_probability',
-      'rain',
-      'showers',
-      'snowfall',
-      'snow_depth',
-      'surface_pressure',
-      'cloud_cover',
-      'wind_speed_10m',
-      'wind_direction_10m',
-      'wind_gusts_10m',
-    ].map(label => ({ label, detail: weatherVariableDetail(label) })),
+    daily: DAILY_VARIABLES.map(label => ({ label, detail: weatherVariableDetail(label) })),
+    hourly: HOURLY_VARIABLES.map(label => ({ label, detail: weatherVariableDetail(label) })),
     units: sharedValueCompletions(VALUE_DETAILS.units),
     cache: CACHE_VALUE_SUGGESTIONS.map(suggestion => ({ label: suggestion.value, detail: suggestion.detail })),
     cellselection: sharedValueCompletions(CELL_SELECTION_DETAILS, 'land'),
@@ -121,7 +130,7 @@ export function createPlacesWeatherProvider(weatherDataService: WeatherDataServi
   return {
     id: PLACES_WEATHER_PROVIDER_ID,
     displayName: 'Places weather',
-    tables: [createDailyTableDefinition(), createHourlyTableDefinition()],
+    tables: weatherTableDefinitions(),
     definitionBlock: {
       noteParameters: true,
       language: WEATHER_DEFINITION_LANGUAGE,
@@ -173,32 +182,23 @@ function parseWeatherDefinition(block: CodeBlockReader, context: ProviderDefinit
 }
 
 async function refreshWeatherDefinition(context: ProviderRefreshContext<WeatherProviderRequest>, weatherDataService: WeatherDataService): Promise<ProviderRefreshResult> {
-  const { request } = context;
+  const { request, definitionId } = context;
+  const requestedTables = context.requestedTables ?? [DAILY_TABLE];
+  const settings = refreshesFromSource(context) ? { ...request.settings, forceRefresh: true } : request.settings;
+  const weatherData = await weatherDataService.getWeatherData(settings);
+  const tables: ProviderRefreshResult['tables'] = {};
+  const asOf = Date.parse(weatherData.metadata.requestDate);
+  const expiresAt = weatherDataService.getCacheExpiresAt(settings, asOf);
 
-		const settings = refreshesFromSource(context) ? { ...request.settings, forceRefresh: true } : request.settings;
-		const weatherData = await weatherDataService.getWeatherData(settings);
-		const requestedTables = context.requestedTables ?? [DAILY_TABLE];
-		const tables: ProviderRefreshResult['tables'] = {};
-		const asOf = Date.parse(weatherData.metadata.requestDate);
-	const expiresAt = weatherDataService.getCacheExpiresAt(settings, asOf);
-
-		if (requestedTables.includes(DAILY_TABLE)) {
-			tables[DAILY_TABLE] = {
-				replaceWhere: { id: context.definitionId },
-				rows: buildDailyRows(context.definitionId, request.name, settings, weatherData),
-				asOf,
-				expiresAt,
-			};
-		}
-
-		if (requestedTables.includes(HOURLY_TABLE)) {
-			tables[HOURLY_TABLE] = {
-				replaceWhere: { id: context.definitionId },
-				rows: buildHourlyRows(context.definitionId, request.name, settings, weatherData),
-				asOf,
-				expiresAt,
-			};
-		}
+  for (const table of [DAILY_TABLE, HOURLY_TABLE]) {
+    if (!requestedTables.includes(table)) continue;
+    tables[table] = {
+      replaceWhere: { id: definitionId },
+      rows: buildWeatherRows(table === DAILY_TABLE ? 'daily' : 'hourly', definitionId, request.name, settings, weatherData),
+      asOf,
+      expiresAt,
+    };
+  }
 
   return { tables };
 }
@@ -250,117 +250,56 @@ function withRequiredVariables(variables: string[] | undefined, required: string
   return result;
 }
 
-function buildDailyRows(id: string, name: string, settings: WeatherCodeBlockSettings, weatherData: WeatherData): Record<string, ProviderRowValue>[] {
+function buildWeatherRows(period: 'daily' | 'hourly', id: string, name: string, settings: WeatherCodeBlockSettings, weatherData: WeatherData): Record<string, ProviderRowValue>[] {
+  const hourly = period === 'hourly';
+  const fields = hourly ? HOURLY_FIELDS : DAILY_FIELDS;
+  const { units } = settings;
+
   return weatherData.responses.flatMap(response => {
-    if (!response.daily) return [];
-    const rowName = response.coordinates.name || name;
+    const series = response[period];
 
-    return response.daily.time.map((time, index) => {
-      const date = formatDateForZone(time, response.timezone);
-      const weatherCode = numericValueAt(response.daily!, 'weather_code', index);
-      const precipitationSum = numericValueAt(response.daily!, 'precipitation_sum', index);
-      const precipitationProbability = numericValueAt(response.daily!, 'precipitation_probability_max', index);
-      const temperatureMax = numericValueAt(response.daily!, 'temperature_2m_max', index);
-      const temperatureMin = numericValueAt(response.daily!, 'temperature_2m_min', index);
-      const icon = weatherIcon(weatherCode);
-      const summary = dailyWeatherSummary({
-        weatherCode,
-        precipitationSum,
-        precipitationProbability,
-        temperatureMax,
-        temperatureMin,
-        units: settings.units,
-      });
+    if (!series) return [];
+    const { latitude, longitude } = response.coordinates;
 
-      return {
+    return series.time.map((time, index) => {
+      const weatherCode = weatherCodeOrNull(valueAt(series, 'weather_code', index));
+      const summary = hourly
+        ? hourlyWeatherSummary({
+          weatherCode, units,
+          precipitation: numericValueAt(series, 'precipitation', index),
+          precipitationProbability: numericValueAt(series, 'precipitation_probability', index),
+          temperature: numericValueAt(series, 'temperature_2m', index),
+        })
+        : dailyWeatherSummary({
+          weatherCode, units,
+          precipitationSum: numericValueAt(series, 'precipitation_sum', index),
+          precipitationProbability: numericValueAt(series, 'precipitation_probability_max', index),
+          temperatureMax: numericValueAt(series, 'temperature_2m_max', index),
+          temperatureMin: numericValueAt(series, 'temperature_2m_min', index),
+        });
+
+      const row: Record<string, ProviderRowValue> = {
         id,
-        name: rowName,
-        location: locationString(response.coordinates.latitude, response.coordinates.longitude),
-        latitude: response.coordinates.latitude,
-        longitude: response.coordinates.longitude,
-        icon,
+        name: response.coordinates.name || name,
+        location: locationString(latitude, longitude),
+        latitude,
+        longitude,
+        icon: weatherIcon(weatherCode),
         description: summary,
-        units: settings.units,
-        date,
-        timezone: response.timezone,
-        timezone_abbreviation: response.timezoneAbbreviation,
-        utc_offset_seconds: response.utcOffsetSeconds,
-        weather_summary: summary,
-        weather_code: valueAt(response.daily!, 'weather_code', index),
-        temperature_2m_max: valueAt(response.daily!, 'temperature_2m_max', index),
-        temperature_2m_min: valueAt(response.daily!, 'temperature_2m_min', index),
-        apparent_temperature_max: valueAt(response.daily!, 'apparent_temperature_max', index),
-        apparent_temperature_min: valueAt(response.daily!, 'apparent_temperature_min', index),
-        precipitation_sum: valueAt(response.daily!, 'precipitation_sum', index),
-        precipitation_probability_max: valueAt(response.daily!, 'precipitation_probability_max', index),
-        rain_sum: valueAt(response.daily!, 'rain_sum', index),
-        showers_sum: valueAt(response.daily!, 'showers_sum', index),
-        snowfall_sum: valueAt(response.daily!, 'snowfall_sum', index),
-        wind_speed_10m_max: valueAt(response.daily!, 'wind_speed_10m_max', index),
-        wind_gusts_10m_max: valueAt(response.daily!, 'wind_gusts_10m_max', index),
-        wind_direction_10m_dominant: valueAt(response.daily!, 'wind_direction_10m_dominant', index),
-        sunrise: valueAt(response.daily!, 'sunrise', index),
-        sunset: valueAt(response.daily!, 'sunset', index),
-        data_json: dataJsonForIndex(response.daily!, index),
-      };
-    });
-  });
-}
-
-function buildHourlyRows(id: string, name: string, settings: WeatherCodeBlockSettings, weatherData: WeatherData): Record<string, ProviderRowValue>[] {
-  return weatherData.responses.flatMap(response => {
-    if (!response.hourly) return [];
-    const rowName = response.coordinates.name || name;
-
-    return response.hourly.time.map((time, index) => {
-      const localTime = formatDateTimeForZone(time, response.timezone);
-      const weatherCode = numericValueAt(response.hourly!, 'weather_code', index);
-      const precipitation = numericValueAt(response.hourly!, 'precipitation', index);
-      const precipitationProbability = numericValueAt(response.hourly!, 'precipitation_probability', index);
-      const temperature = numericValueAt(response.hourly!, 'temperature_2m', index);
-      const icon = weatherIcon(weatherCode);
-      const summary = hourlyWeatherSummary({
-        weatherCode,
-        precipitation,
-        precipitationProbability,
-        temperature,
-        units: settings.units,
-      });
-
-      return {
-        id,
-        name: rowName,
-        location: locationString(response.coordinates.latitude, response.coordinates.longitude),
-        latitude: response.coordinates.latitude,
-        longitude: response.coordinates.longitude,
-        icon,
-        description: summary,
-        units: settings.units,
+        units,
         date: formatDateForZone(time, response.timezone),
-        time: localTime,
-        hour: hourForZone(time, response.timezone),
+        ...(hourly ? { time: formatDateTimeForZone(time, response.timezone), hour: hourForZone(time, response.timezone) } : {}),
         timezone: response.timezone,
         timezone_abbreviation: response.timezoneAbbreviation,
         utc_offset_seconds: response.utcOffsetSeconds,
         weather_summary: summary,
-        weather_code: valueAt(response.hourly!, 'weather_code', index),
-        temperature_2m: valueAt(response.hourly!, 'temperature_2m', index),
-        apparent_temperature: valueAt(response.hourly!, 'apparent_temperature', index),
-        dew_point_2m: valueAt(response.hourly!, 'dew_point_2m', index),
-        relative_humidity_2m: valueAt(response.hourly!, 'relative_humidity_2m', index),
-        precipitation: valueAt(response.hourly!, 'precipitation', index),
-        precipitation_probability: valueAt(response.hourly!, 'precipitation_probability', index),
-        rain: valueAt(response.hourly!, 'rain', index),
-        showers: valueAt(response.hourly!, 'showers', index),
-        snowfall: valueAt(response.hourly!, 'snowfall', index),
-        snow_depth: valueAt(response.hourly!, 'snow_depth', index),
-        surface_pressure: valueAt(response.hourly!, 'surface_pressure', index),
-        cloud_cover: valueAt(response.hourly!, 'cloud_cover', index),
-        wind_speed_10m: valueAt(response.hourly!, 'wind_speed_10m', index),
-        wind_direction_10m: valueAt(response.hourly!, 'wind_direction_10m', index),
-        wind_gusts_10m: valueAt(response.hourly!, 'wind_gusts_10m', index),
-        data_json: dataJsonForIndex(response.hourly!, index),
+        weather_code: weatherCode,
       };
+
+      for (const field of fields) row[field] = valueAt(series, field, index);
+      row.data_json = dataJsonForIndex(series, index);
+
+      return row;
     });
   });
 }
@@ -445,9 +384,9 @@ function appendPrecipitationSummary(parts: string[], options: { amount: number |
   }
 
   if (hasAmount && hasProbability) {
-    parts.push(`${formatPrecipitation(amount, options.units)} precip (${Math.round(probability)}%)`);
+    parts.push(`${formatPrecipitationAmount(amount, options.units)} precip (${Math.round(probability)}%)`);
   } else if (hasAmount) {
-    parts.push(`${formatPrecipitation(amount, options.units)} precip`);
+    parts.push(`${formatPrecipitationAmount(amount, options.units)} precip`);
   } else {
     parts.push(`${Math.round(probability)}% precip`);
   }
@@ -455,17 +394,6 @@ function appendPrecipitationSummary(parts: string[], options: { amount: number |
 
 function formatTemperature(value: number): string {
   return `${Math.round(value)}°`;
-}
-
-function formatPrecipitation(value: number, units: WeatherCodeBlockSettings['units']): string {
-  const unit = units === 'imperial' ? 'in' : 'mm';
-  const precision = units === 'imperial' ? 2 : 1;
-
-  return `${trimFixed(value, precision)} ${unit}`;
-}
-
-function trimFixed(value: number, precision: number): string {
-  return value.toFixed(precision).replace(/\.?0+$/, '');
 }
 
 function dataJsonForIndex(series: WeatherSeries, index: number): string {
@@ -523,6 +451,20 @@ export function weatherTableDefinitions(): ProviderTableDefinition[] {
 
 type WeatherTable = ProviderTableDefinition & { retiredIndexes: ProviderIndexDefinition[] };
 
+function locationColumns() {
+  return [
+    textColumn('id', false),
+    textColumn('name'),
+    textColumn('location', false),
+    realColumn('latitude', false),
+    realColumn('longitude', false),
+    textColumn('icon'),
+    textColumn('description'),
+    textColumn('units', false),
+    textColumn('date', false),
+  ];
+}
+
 function createDailyTableDefinition(): WeatherTable {
   return {
     name: DAILY_TABLE,
@@ -530,34 +472,13 @@ function createDailyTableDefinition(): WeatherTable {
     primaryKey: ['id', 'latitude', 'longitude', 'date'],
     defaultStaleAfterMs: DAILY_STALE_AFTER_MS,
     columns: [
-      textColumn('id', false),
-      textColumn('name'),
-      textColumn('location', false),
-      realColumn('latitude', false),
-      realColumn('longitude', false),
-      textColumn('icon'),
-      textColumn('description'),
-      textColumn('units', false),
-      textColumn('date', false),
+      ...locationColumns(),
       textColumn('timezone'),
       textColumn('timezone_abbreviation'),
       integerColumn('utc_offset_seconds'),
       textColumn('weather_summary'),
       realColumn('weather_code'),
-      realColumn('temperature_2m_max'),
-      realColumn('temperature_2m_min'),
-      realColumn('apparent_temperature_max'),
-      realColumn('apparent_temperature_min'),
-      realColumn('precipitation_sum'),
-      realColumn('precipitation_probability_max'),
-      realColumn('rain_sum'),
-      realColumn('showers_sum'),
-      realColumn('snowfall_sum'),
-      realColumn('wind_speed_10m_max'),
-      realColumn('wind_gusts_10m_max'),
-      realColumn('wind_direction_10m_dominant'),
-      textColumn('sunrise'),
-      textColumn('sunset'),
+      ...DAILY_FIELDS.map(field => field === 'sunrise' || field === 'sunset' ? textColumn(field) : realColumn(field)),
       textColumn('data_json'),
     ],
     indexes: [
@@ -577,15 +498,7 @@ function createHourlyTableDefinition(): WeatherTable {
     primaryKey: ['id', 'latitude', 'longitude', 'time'],
     defaultStaleAfterMs: HOURLY_STALE_AFTER_MS,
     columns: [
-      textColumn('id', false),
-      textColumn('name'),
-      textColumn('location', false),
-      realColumn('latitude', false),
-      realColumn('longitude', false),
-      textColumn('icon'),
-      textColumn('description'),
-      textColumn('units', false),
-      textColumn('date', false),
+      ...locationColumns(),
       textColumn('time', false),
       integerColumn('hour'),
       textColumn('timezone'),
@@ -593,21 +506,7 @@ function createHourlyTableDefinition(): WeatherTable {
       integerColumn('utc_offset_seconds'),
       textColumn('weather_summary'),
       realColumn('weather_code'),
-      realColumn('temperature_2m'),
-      realColumn('apparent_temperature'),
-      realColumn('dew_point_2m'),
-      realColumn('relative_humidity_2m'),
-      realColumn('precipitation'),
-      realColumn('precipitation_probability'),
-      realColumn('rain'),
-      realColumn('showers'),
-      realColumn('snowfall'),
-      realColumn('snow_depth'),
-      realColumn('surface_pressure'),
-      realColumn('cloud_cover'),
-      realColumn('wind_speed_10m'),
-      realColumn('wind_direction_10m'),
-      realColumn('wind_gusts_10m'),
+      ...HOURLY_FIELDS.map(field => realColumn(field)),
       textColumn('data_json'),
     ],
     indexes: [

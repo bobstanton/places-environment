@@ -86,7 +86,7 @@ async function projectTile(bytes: ArrayBuffer, bounds: ImageOverlayBounds): Prom
 }
 
 export function noaaSnowAnalysis(client: NoaaOverlayClient): ManagedOverlayPreset {
-  const id = 'noaa-national-snow-analysis';
+  const id = 'noaa-national-snow-analysis-environment';
 
   return { kind: 'managed', provider: 'environment', id, description: 'National Snow Analyses', parameters: [
     { key: 'product', type: 'choice', label: 'Field', choices: labeledChoices(Object.keys(products)), defaultValue: 'snow-precipitation' },
@@ -96,7 +96,7 @@ export function noaaSnowAnalysis(client: NoaaOverlayClient): ManagedOverlayPrese
     const date = scalarToString(selection.parameters.date);
 
     if (date !== 'latest' && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || !new Date(date).toISOString().startsWith(date))) throw new Error('Expected an analysis date as YYYY-MM-DD or latest.');
-    const title = `National Snow Analyses, ${  scalarToString(selection.parameters.product).replace(/-/g, ' ')}`;
+    const title = `National Snow Analyses, modeled ${  scalarToString(selection.parameters.product).replace(/-/g, ' ')}`;
     const images = new Map<string, string>();
     let archive: ReturnType<typeof readSnowArchive> | undefined;
     let loadedDay: string | undefined;
@@ -109,7 +109,7 @@ export function noaaSnowAnalysis(client: NoaaOverlayClient): ManagedOverlayPrese
 
       return { status: 'value', fields: [
         { label: 'Analysis date', value: tokenDate(loadedDay) },
-        { label: 'Source', value: 'NOAA / NOHRSC' },
+        { label: 'Source', value: 'NOAA / NOHRSC (modeled)' },
         { label: 'Point value', value: 'Unavailable for this image.' },
       ] };
     }, async load({ signal, viewport, forceRefresh }) {

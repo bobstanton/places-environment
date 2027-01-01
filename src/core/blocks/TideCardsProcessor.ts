@@ -1,49 +1,18 @@
-import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
-import { createTideButtons } from './TideButtons';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
-import { renderFreshnessIndicator } from './FreshnessIndicator';
-import { TideCodeBlockSettings, TideData, SolarEvent, TideDescription, tideUnitToUnitsSystem, TideCodeBlockDefaultSettings } from '../types';
+import { TideCodeBlockSettings, TideData, SolarEvent, TideDescription, tideUnitToUnitsSystem } from '../types';
 import { groupTidesByDay } from '../utilities/TideUtilities';
 import { renderTideStationInfo } from '../utilities/TideTableData';
 import { renderTideStationMapIfRequested } from '../utilities/TideStationMap';
 import { parseNaiveTimestamp } from '../utilities/TideTime';
-import { TideDataService } from '../services/TideDataService';
 import { getElevationUnit } from "places-shared/units";
 import { DateParser } from "places-shared/settings";
-import { BaseEnvironmentProcessor } from './BaseEnvironmentProcessor';
-import type { EnvironmentPluginHost } from './EnvironmentPluginHost';
-import { renderSettingsTraceIfRequested } from './SettingsDebugTrace';
+import { TideBlockProcessor } from './TideBlockProcessor';
 
-export class TideCardsProcessor extends BaseEnvironmentProcessor {
-  private tideDataService: TideDataService;
+export class TideCardsProcessor extends TideBlockProcessor {
+  protected readonly layout = 'cards';
 
-  constructor(plugin: EnvironmentPluginHost, tideDataService: TideDataService) {
-    super(plugin);
-    this.tideDataService = tideDataService;
-  }
-
-  async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
-    await this.renderCodeBlock(source, el, ctx, {
-      errorMessage: 'Failed to render tide cards',
-      refreshLabel: 'Refresh tide cards',
-      render: async (forceRefresh) => {
-        const settings = this.tideDataService.parseCodeBlockSettings(source.settings, ctx);
-
-        settings.forceRefresh = forceRefresh;
-        const tideData = await this.tideDataService.getTideData(settings);
-
-        this.renderTideCards(el, tideData, settings, ctx, source);
-        renderFreshnessIndicator(el, tideData.metadata);
-        renderSettingsTraceIfRequested(el, source, ctx, this.plugin, 'places-tide-cards', TideCodeBlockDefaultSettings, settings);
-
-        return el;
-      },
-    });
-  }
-
-  private renderTideCards(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
-    this.clearOutput(el);
+  protected draw(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, ctx: MarkdownPostProcessorContext): HTMLElement {
     _placesDom.addClass(el, 'tide-table-container');
 
     if (settings.showStation) {
@@ -105,13 +74,7 @@ export class TideCardsProcessor extends BaseEnvironmentProcessor {
       });
     }
 
-    createTideButtons({
-      container: el, renderTarget: el, tideData, settings, ctx, source,
-      service: this.tideDataService,
-      label: 'Refresh tide cards',
-      addRefreshButton: (target, options) => this.addFloatingRefreshButton(target, options),
-      render: (data, refreshedSettings) => this.renderTideCards(el, data, refreshedSettings, ctx, source),
-    });
+    return el;
   }
 
   private renderTideDescription(container: HTMLElement, description: TideDescription): void {

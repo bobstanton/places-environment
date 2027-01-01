@@ -1,3 +1,5 @@
+import { weatherCodeOrNull } from '../weather/WeatherCodeUtilities';
+import { weatherTimeWindow } from '../weather/WeatherTimeWindow';
 import type { WeatherCodeBlockSettings, WeatherData } from '../weather/WeatherDataService';
 import type { WeatherResponse } from '../weather/OpenMeteoApiService';
 import { getDateStringInTimezone, getHourInTimezone } from '../utilities/DateTimeUtilities';
@@ -11,7 +13,7 @@ type DailyDataSource = NonNullable<WeatherResponse['daily']>;
 interface TimeSlotData {
   time: Date;
   temperature: number | null;
-  weatherCode: number;
+  weatherCode: number | null;
   precipProbability: number | null;
   precipAmount: number | null;
   isNow: boolean;
@@ -28,12 +30,11 @@ interface TimeSeriesBuildContext {
   dataSource: TimeSeriesData;
   daily?: DailyDataSource;
   timezone: string;
-  settings: WeatherCodeBlockSettings;
   resolution: TimeResolution;
   nowIndex: number;
   currentHour: number;
   nowDateStr: string;
-  nowMs: number;
+  includes: ReturnType<typeof weatherTimeWindow>;
 }
 
 interface DailySummary {
@@ -101,35 +102,6 @@ function getDailySummary(daily: DailyDataSource | undefined, dailyIndex: number)
   };
 }
 
-function isWithinClockWindow(hour: number, settings: WeatherCodeBlockSettings): boolean {
-  const { startTime, endTime } = settings;
-
-  if (startTime === undefined && endTime === undefined) return true;
-  if (startTime === undefined) return hour <= endTime!;
-  if (endTime === undefined) return hour >= startTime;
-  if (startTime <= endTime) return hour >= startTime && hour <= endTime;
-
-  return hour >= startTime || hour <= endTime;
-}
-
-function passesOffsetWindow(time: Date, settings: WeatherCodeBlockSettings, nowMs: number): boolean {
-  const hoursDiff = (time.getTime() - nowMs) / (1000 * 60 * 60);
-
-  if (settings.startTimeOffset !== undefined && hoursDiff < settings.startTimeOffset) return false;
-  if (settings.endTimeOffset !== undefined && hoursDiff > settings.endTimeOffset) return false;
-
-  return true;
-}
-
-function shouldIncludeTimeSlot(time: Date, hour: number, context: TimeSeriesBuildContext): boolean {
-  const settings = context.settings;
-  const hasOffsetWindow = settings.startTimeOffset !== undefined || settings.endTimeOffset !== undefined;
-
-  return hasOffsetWindow
-    ? passesOffsetWindow(time, settings, context.nowMs)
-    : isWithinClockWindow(hour, settings);
-}
-
 function getOrCreateDayData(dayMap: Map<string, DayData>, time: Date, dateStr: string, context: TimeSeriesBuildContext): DayData {
   const existing = dayMap.get(dateStr);
 
@@ -161,7 +133,7 @@ function createTimeSlotData(index: number, time: Date, dateStr: string, hour: nu
   return {
     time,
     temperature: getNumericValue(context.dataSource, 'temperature_2m', index),
-    weatherCode: getNumericValue(context.dataSource, 'weather_code', index) ?? 0,
+    weatherCode: weatherCodeOrNull(context.dataSource.weather_code?.[index]),
     precipProbability: getNumericValue(context.dataSource, 'precipitation_probability', index),
     precipAmount: getPrecipAmount(context.dataSource, index),
     isNow,
@@ -170,20 +142,16 @@ function createTimeSlotData(index: number, time: Date, dateStr: string, hour: nu
 
 function createBuildContext(response: WeatherResponse, dataSource: TimeSeriesData, settings: WeatherCodeBlockSettings, resolution: TimeResolution): TimeSeriesBuildContext {
   const now = new Date();
-  const nowTruncatedToHour = new Date(now);
-
-  nowTruncatedToHour.setMinutes(0, 0, 0);
 
   return {
     dataSource,
     daily: response.daily,
     timezone: response.timezone,
-    settings,
     resolution,
     nowIndex: findNowIndex(dataSource.time),
     currentHour: getHourInTimezone(now, response.timezone),
     nowDateStr: getDateStringInTimezone(now, response.timezone),
-    nowMs: nowTruncatedToHour.getTime(),
+    includes: weatherTimeWindow(settings, now),
   };
 }
 
@@ -202,7 +170,7 @@ export function buildTimeSeriesDaysData(weatherData: WeatherData, settings: Weat
     const dateStr = getDateStringInTimezone(time, context.timezone);
     const hour = getHourInTimezone(time, context.timezone);
 
-    if (!shouldIncludeTimeSlot(time, hour, context)) continue;
+    if (!context.includes(time, hour)) continue;
 
     const dayData = getOrCreateDayData(dayMap, time, dateStr, context);
 

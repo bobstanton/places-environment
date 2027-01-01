@@ -3,15 +3,15 @@ import { type ManagedOverlayPreset, type OverlayParameterDefinition, type Overla
 import type { Coordinate } from 'places-shared/geo';
 import { isGeoJsonFeatureCollection } from 'places-shared/geo';
 import { arrayOf, isFiniteNumber, isRecord, isText, optional, scalarToString, shape } from 'places-shared/utils';
-import { noaaSnowLegendLabels } from './NoaaSnowLegend';
+import { noaaSnowLegendLabels, SNOW_BLUES, SNOW_DEPTH_DISPLAY } from './NoaaSnowLegend';
 import { NoaaOverlayClient, type NoaaOverlayHost } from './NoaaOverlayClient';
 import { noaaPrecipitationGrids } from './NoaaPrecipitationGrids';
 import { noaaSnowReports } from './NoaaSnowReports';
 import { noaaSnowAnalysis } from './NoaaSnowAnalysis';
 import { NOAA_VECTOR_SOURCES, noaaVectorVariants, readNoaaLayers, selectNoaaVariant, selectNoaaRaster, noaaParameterChoices, readNoaaAirServices, noaaPrecipitationPeriods, noaaWinterDays, type NoaaVectorSource } from './NoaaCatalog';
 import { arcGisColor, arcGisLegend, featureValidity, styleArcGisFeature, type ArcGisLayer } from './ArcGisOverlay';
-import { NOAA_ATTRIBUTION, NOAA_MAP_SERVICE_POLICY, isNoaaMapService, precipitationDisplay } from './NoaaOverlayShared';
-import { SPATIAL_PARAMETERS, SPATIAL_RELATION, TEMPORAL_PARAMETERS, LATEST_PARAMETER, spatialSelection, spatialQuery, temporalSelection, matchesTime, filterValidity, type SpatialSelection, type TemporalSelection } from './NoaaOverlaySelection';
+import { NOAA_ATTRIBUTION, noaaOverlayPolicy, precipitationDisplay } from './NoaaOverlayShared';
+import { DISPLAY_UNITS, displayUnits, SPATIAL_PARAMETERS, SPATIAL_RELATION, TEMPORAL_PARAMETERS, LATEST_PARAMETER, spatialSelection, spatialQuery, temporalSelection, matchesTime, filterValidity, type SpatialSelection, type TemporalSelection } from './NoaaOverlaySelection';
 
 const isPixelResult = shape({ layerId: isFiniteNumber, attributes: isRecord });
 const isLegendLayer = shape({
@@ -30,7 +30,7 @@ interface RasterCatalog {
   parentName?: string;
   parameters?: readonly OverlayParameterDefinition[];
   selects?: 'air-service' | 'winter-day' | 'accumulation-period';
-  pointValue?: 'coverage' | 'inches';
+  pointValue?: 'coverage' | 'inches' | 'meters' | 'millimeters';
 }
 const SELECTION_DEFAULTS = { 'air-service': { product: 'smoke-surface', averaging: '1h' }, 'winter-day': { day: 'day-4' }, 'accumulation-period': { period: '24h' } } as const;
 const renderingRule = (rasterFunction: string): string => JSON.stringify({ rasterFunction });
@@ -46,16 +46,16 @@ function recordLimit(maxRecordCount: number | undefined): number {
 
 function pointGeometry(coordinate: Coordinate): string { return JSON.stringify({ x: coordinate.longitude, y: coordinate.latitude, spatialReference: { wkid: 4326 } }); }
 
-export function createNoaaOverlayPresets(host: NoaaOverlayHost, enabled: () => boolean = () => true, fetcher?: typeof globalThis.fetch): ManagedOverlayPreset[] {
+export function createNoaaOverlayPresets(host: NoaaOverlayHost, enabled: () => boolean = () => true, fetcher?: typeof window.fetch): ManagedOverlayPreset[] {
   const client = new NoaaOverlayClient(host, enabled, fetcher);
   const rasters: RasterCatalog[] = [
-    { id: 'noaa-snow-depth', title: 'Snow depth', url: `${RASTER}snow/NOHRSC_Snow_Analysis/MapServer`, parentName: 'Snow Depth' },
-    { id: 'noaa-snow-water-equivalent', title: 'Snow-water equivalent', url: `${RASTER}snow/NOHRSC_Snow_Analysis/MapServer`, parentName: 'Snow Water Equivalent' },
-    { id: 'noaa-snow-ice-coverage', title: 'Snow and ice coverage', url: `${RASTER}obs/usnic_ims_snow_ice_1km/ImageServer`, pointValue: 'coverage' },
-    { id: 'noaa-precipitation-observed', title: 'Observed precipitation', url: `${RASTER}obs/mrms_qpe/ImageServer`, selects: 'accumulation-period', pointValue: 'inches', parameters: [{ key: 'period', label: 'Accumulation', type: 'choice', choices: [], allowCustom: true, defaultValue: '24h' }] },
-    { id: 'noaa-winter-weather-outlook', title: 'Winter weather outlook', url: `${RASTER}outlooks/winter_weather_outlook/MapServer`, selects: 'winter-day', parameters: [{ key: 'day', label: 'Day', type: 'choice', choices: [], allowCustom: true, defaultValue: 'day-4' }] },
+    { id: 'noaa-snow-depth-environment', title: 'Modeled snow depth', pointValue: 'meters', parameters: [DISPLAY_UNITS, ...SNOW_DEPTH_DISPLAY], url: `${RASTER}snow/NOHRSC_Snow_Analysis/MapServer`, parentName: 'Snow Depth' },
+    { id: 'noaa-snow-water-equivalent-environment', title: 'Modeled snow-water equivalent', pointValue: 'millimeters', parameters: [DISPLAY_UNITS], url: `${RASTER}snow/NOHRSC_Snow_Analysis/MapServer`, parentName: 'Snow Water Equivalent' },
+    { id: 'noaa-snow-ice-coverage-environment', title: 'Snow and ice coverage', url: `${RASTER}obs/usnic_ims_snow_ice_1km/ImageServer`, pointValue: 'coverage' },
+    { id: 'noaa-precipitation-observed-environment', title: 'Observed precipitation', url: `${RASTER}obs/mrms_qpe/ImageServer`, selects: 'accumulation-period', pointValue: 'inches', parameters: [{ key: 'period', label: 'Accumulation', type: 'choice', choices: [], allowCustom: true, defaultValue: '24h' }] },
+    { id: 'noaa-winter-weather-outlook-environment', title: 'Winter weather outlook', url: `${RASTER}outlooks/winter_weather_outlook/MapServer`, selects: 'winter-day', parameters: [{ key: 'day', label: 'Day', type: 'choice', choices: [], allowCustom: true, defaultValue: 'day-4' }] },
   ];
-  const air = rasterPreset({ id: 'noaa-air-quality', title: 'Air quality', url: `${RASTER}air_quality`, selects: 'air-service', parameters: [
+  const air = rasterPreset({ id: 'noaa-air-quality-environment', title: 'Air quality', url: `${RASTER}air_quality`, selects: 'air-service', parameters: [
     { key: 'product', label: 'Product', type: 'choice', choices: [], allowCustom: true, defaultValue: 'smoke-surface' },
     { key: 'averaging', label: 'Averaging', type: 'choice', choices: [], allowCustom: true, defaultValue: '1h' },
     { key: 'biasCorrection', label: 'Bias correction', type: 'boolean', defaultValue: false },
@@ -177,16 +177,18 @@ function rasterPreset(source: RasterCatalog, client: NoaaOverlayClient): Managed
     noaaParameterChoices(parameters, variants, SELECTION_DEFAULTS[selects]);
   });
 
-  return { kind: 'managed', id: source.id, description: source.title, provider: 'environment', cacheRetention: 'mutable', parameters,
+  return { kind: 'managed', id: source.id, description: source.title, provider: 'environment', parameters,
     create(selection) {
       const spatial = spatialSelection(selection);
       const coordinate = spatial.coordinate;
       const temporal = temporalSelection(selection);
 
       if (spatial.geometry && !coordinate && !spatial.area) throw new Error('Raster geometry requires a Point, Polygon, or MultiPolygon.');
-      if (selection.cachePolicy.maxAgeMs === Infinity || selection.cachePolicy.expiresAt !== undefined) throw new Error('Latest-only imagery accepts cache booleans or durations.');
       if (selection.parameters.forecastHour !== undefined && selection.parameters.time !== 'latest') throw new Error('Choose a forecast hour or a validity time, not both.');
-      const key = JSON.stringify([source.id, Object.fromEntries(Object.entries(selection.parameters).filter(([key]) => key !== 'location'))]);
+      const snowDepth = source.id === 'noaa-snow-depth-environment';
+      const blue = snowDepth && selection.parameters.palette === 'blue';
+      const smooth = snowDepth && selection.parameters.interpolation === 'linear';
+      const key = JSON.stringify([source.id, Object.fromEntries(Object.entries(selection.parameters).filter(([key]) => key !== 'location' && key !== 'palette' && key !== 'interpolation'))]);
       const output = (resolved: ResolvedNoaaRaster, generation: string, time?: number, rasterId?: number): OverlayOutput => {
         const { url, layer, rule: renderingFunction } = resolved;
         const query = new URLSearchParams({ f: 'image', format: 'png32', transparent: 'true', bboxSR: '3857', imageSR: '3857', size: '512,512', _rev: generation });
@@ -203,7 +205,11 @@ function rasterPreset(source: RasterCatalog, client: NoaaOverlayClient): Managed
         if (time !== undefined) query.set('time', String(time));
         if (rasterId !== undefined) query.set('mosaicRule', lockRaster(rasterId));
         const tiles = [`${url}/${layer === undefined ? 'exportImage' : 'export'}?${query}&bbox={bbox-epsg-3857}`];
-        const content: RasterTileOverlay = { type: 'raster-tile', source: source.id, tiles, revision: generation, tileSize: 512, attribution: NOAA_ATTRIBUTION, renderBand: 'background', tileProvider: 'environment', ...(isNoaaMapService(url) ? { requestPolicy: NOAA_MAP_SERVICE_POLICY } : {}), cacheMode: client.caching(selection.cachePolicy) ? 'default' : 'bypass', style: { opacity: 0.65 }, boundsPolicy: 'exclude', resampling: 'nearest', ...(spatial.coverage ? { coverage: spatial.coverage } : {}) };
+        const requestPolicy = noaaOverlayPolicy(url);
+        const content: RasterTileOverlay = { type: 'raster-tile', source: source.id, tiles, revision: generation, tileSize: 512, attribution: NOAA_ATTRIBUTION, renderBand: 'background', tileProvider: 'environment', ...(requestPolicy ? { requestPolicy } : {}), cacheMode: client.caching(selection.cachePolicy) ? 'default' : 'bypass', style: { opacity: 0.65 }, boundsPolicy: 'exclude',
+          ...(blue ? { palette: SNOW_BLUES } : {}),
+          resampling: smooth ? 'linear' : 'nearest', ...(smooth ? { tileZoom: { maxZoom: 7 } } : {}),
+          ...(spatial.coverage ? { coverage: spatial.coverage } : {}) };
 
         return { id: 'imagery', content, boundsPolicy: 'exclude' };
       };
@@ -233,6 +239,16 @@ function rasterPreset(source: RasterCatalog, client: NoaaOverlayClient): Managed
           const value = Number(raw);
 
           return [1, 2, 3, 4].includes(value) ? { status: 'value', fields: [{ label: 'Coverage', value: value === 3 ? 'Ice' : value === 4 ? 'Snow' : 'No snow or ice' }] } : { status: 'no-data', fields: [] };
+        }
+
+        if (source.pointValue === 'meters' || source.pointValue === 'millimeters') {
+          const value = Number(raw);
+
+          if (!Number.isFinite(value) || value < 0) return { status: 'no-data', fields: [] };
+          const mm = source.pointValue === 'meters' ? value * 1000 : value;
+          const metric = displayUnits(selection) === 'metric';
+
+          return { status: 'value', fields: [{ label: source.title, value: Number((metric ? mm : mm / 25.4).toFixed(2)), unit: metric ? 'mm' : 'in' }] };
         }
 
         if (source.pointValue === 'inches' && Number.isFinite(Number(raw))) {
@@ -279,13 +295,18 @@ function rasterPreset(source: RasterCatalog, client: NoaaOverlayClient): Managed
 
           if (entries?.length) {
             const sourceLabels = entries.map(entry => entry.label);
-            const snowLabels = noaaSnowLegendLabels(source.id, sourceLabels, selection.units);
+            const snowLabels = noaaSnowLegendLabels(source.id, sourceLabels, displayUnits(selection));
             const labels = snowLabels ?? sourceLabels;
 
             const numeric = entries.map(entry => entry.label.trim() === '' ? NaN : Number(entry.label));
             const ramp = entries.length > 12 && numeric.every((value, index) => Number.isFinite(value) && (index === 0 || value > numeric[index - 1]));
 
-            legends.push({ kind: ramp ? 'ramp' : 'categorical', title: source.title, ...(source.parentName && !snowLabels ? { unit: 'in' } : {}), entries: entries.map((entry, index) => ({ label: labels[index] ?? entry.label, url: `data:${entry.contentType};base64,${entry.imageData}` })) });
+            legends.push({ kind: ramp ? 'ramp' : 'categorical', title: source.title, ...(source.parentName && !snowLabels ? { unit: 'in' } : {}), entries: entries.map((entry, index) => {
+              const label = labels[index] ?? entry.label;
+              const swatch = blue && snowLabels && SNOW_BLUES[index - 1];
+
+              return swatch ? { label, color: '#' + swatch.to.toString(16).padStart(6, '0') } : { label, url: `data:${entry.contentType};base64,${entry.imageData}` };
+            }) });
           }
 
           return { status: 'ready', title: source.title, legends };

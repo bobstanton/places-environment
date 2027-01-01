@@ -1,3 +1,5 @@
+import { weatherTimeWindow } from '../weather/WeatherTimeWindow';
+import { formatPrecipitationAmount, WEATHER_UNITS } from '../weather/WeatherUnits';
 import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
@@ -5,12 +7,11 @@ import { renderFreshnessIndicator } from './FreshnessIndicator';
 import { BaseEnvironmentProcessor } from './BaseEnvironmentProcessor';
 import type { EnvironmentPluginHost } from './EnvironmentPluginHost';
 import { WeatherDataService, WeatherCodeBlockSettings, WeatherData, WeatherCodeBlockDefaultSettings } from '../weather/WeatherDataService';
-import { getWeatherEmoji, getWeatherSeverityClass, getPrecipitationType } from '../weather/WeatherCodeUtilities';
+import { weatherCodeOrNull, getWeatherEmoji, getWeatherSeverityClass, getPrecipitationType } from '../weather/WeatherCodeUtilities';
 import { getHourInTimezone, formatWeekday, formatDateForDisplay, formatTimeForDisplay } from '../utilities/DateTimeUtilities';
 import { renderSettingsTraceIfRequested } from './SettingsDebugTrace';
 import { codeBlockText } from "places-shared/settings";
 import { appendOpenMeteoAttribution } from './WeatherAttribution';
-import { seriesNumber } from '../weather/WeatherSeries';
 
 interface ColumnDefinition {
   id: string;
@@ -50,7 +51,7 @@ const COLUMN_DEFINITIONS: Record<string, ColumnDefinition> = {
     header: 'Weather',
     hourlyVar: 'weather_code',
     dailyVar: 'weather_code',
-    format: (v) => typeof v === 'number' ? getWeatherEmoji(v) : ''
+    format: (v) => getWeatherEmoji(weatherCodeOrNull(v))
   },
 
   temp: {
@@ -109,9 +110,7 @@ const COLUMN_DEFINITIONS: Record<string, ColumnDefinition> = {
     format: (v, s) => {
       if (typeof v !== 'number') return '-';
       if (v === 0) return '-';
-      const unit = s.units === 'imperial' ? 'in' : 'mm';
-
-      return `${v.toFixed(1)}${unit}`;
+      return formatPrecipitationAmount(v, s.units, WEATHER_UNITS[s.units].precipitation);
     }
   },
   precip_type: {
@@ -266,7 +265,7 @@ export class WeatherTableProcessor extends BaseEnvironmentProcessor {
   }
 
   async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
-    await this.renderCodeBlock(source, el, ctx, {
+    await this.renderCodeBlock(el, ctx, {
       errorMessage: 'Failed to load weather data',
       refreshLabel: 'Refresh table',
       render: (forceRefresh) => this.loadAndRenderCachedTable(el, source, ctx, forceRefresh)
@@ -296,11 +295,11 @@ export class WeatherTableProcessor extends BaseEnvironmentProcessor {
     this.clearOutput(el);
     const container = _placesDom.createDiv(el, 'weather-table-wrapper');
 
-    this.renderTable(container, weatherData, settings, mode, columns, ctx, source);
+    this.renderTable(container, weatherData, settings, mode, columns);
     renderFreshnessIndicator(container, weatherData.metadata);
     renderSettingsTraceIfRequested(container, source, ctx, this.plugin, 'places-weather-table', WeatherCodeBlockDefaultSettings, settings);
 
-    return container;
+    return this.createButtonContainer(container);
   }
 
   private async getWeatherDataForTable(settings: WeatherCodeBlockSettings, mode: 'hourly' | 'daily', columns: string[]): Promise<WeatherData> {
@@ -367,29 +366,19 @@ export class WeatherTableProcessor extends BaseEnvironmentProcessor {
     return { hourly, daily };
   }
 
-  private renderTable(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings, mode: 'hourly' | 'daily', columns: string[], ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
-    this.clearOutput(el);
+  private renderTable(el: HTMLElement, weatherData: WeatherData, settings: WeatherCodeBlockSettings, mode: 'hourly' | 'daily', columns: string[]): void {
     _placesDom.addClass(el, 'weather-table-container');
 
     const response = weatherData.responses[0];
     const data = mode === 'hourly' ? response.hourly : response.daily;
 
     if (!data || !data.time || data.time.length === 0) {
-      this.renderError(el, {
-        message: `No ${mode} weather data available`,
-        ctx,
-        source,
-        onRefresh: async () => {
-          await this.refreshCurrentTable(el, source, ctx, settings, mode, columns);
-        },
-        refreshLabel: 'Refresh table'
-      });
-
-      return;
+      throw new Error(`No ${mode} weather data available`);
     }
 
     const timezone = response.timezone;
     const times = data.time;
+    const includes = weatherTimeWindow(settings);
 
     const tableWrapper = _placesDom.createDiv(el, 'weather-table-scroll');
     const table = _placesDom.createElement(tableWrapper, 'table', { cls: 'weather-table' });
@@ -408,17 +397,14 @@ export class WeatherTableProcessor extends BaseEnvironmentProcessor {
     const tbody = _placesDom.createElement(table, 'tbody');
 
     for (let i = 0; i < times.length; i++) {
+      const hour = mode === 'hourly' ? getHourInTimezone(times[i], timezone) : undefined;
+
+      if (hour !== undefined && !includes(times[i], hour)) continue;
       const row = _placesDom.createElement(tbody, 'tr');
 
-      if (mode === 'hourly') {
-        const hour = parseInt(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: false, timeZone: timezone }).format(times[i]), 10);
+      if (hour === 0) _placesDom.addClass(row, 'weather-table-new-day');
 
-        if (hour === 0 || hour === 24) {
-          _placesDom.addClass(row, 'weather-table-new-day');
-        }
-      }
-
-      const weatherCode = seriesNumber(data, 'weather_code', i);
+      const weatherCode = weatherCodeOrNull(data.weather_code?.[i]);
 
       if (typeof weatherCode === 'number') {
         _placesDom.addClass(row, `weather-${getWeatherSeverityClass(weatherCode)}`);
@@ -466,24 +452,5 @@ export class WeatherTableProcessor extends BaseEnvironmentProcessor {
     const attribution = _placesDom.createDiv(el, 'weather-attribution');
 
     appendOpenMeteoAttribution(attribution);
-
-    this.addRefreshButton(el, ctx, source, settings, mode, columns);
-  }
-
-  private addRefreshButton(el: HTMLElement, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput, settings: WeatherCodeBlockSettings, mode: 'hourly' | 'daily', columns: string[]): void {
-    this.addFloatingRefreshButton(el, {
-      label: 'Refresh table',
-      ctx,
-      source,
-      onRefresh: () => this.refreshCurrentTable(el, source, ctx, settings, mode, columns)
-    });
-  }
-
-  private async refreshCurrentTable(el: HTMLElement, source: ExtensionBlockInput, ctx: MarkdownPostProcessorContext, settings: WeatherCodeBlockSettings, mode: 'hourly' | 'daily', columns: string[]): Promise<void> {
-    const refreshSettings = { ...settings, forceRefresh: true };
-    const weatherData = await this.getWeatherDataForTable(refreshSettings, mode, columns);
-
-    this.renderTable(el, weatherData, refreshSettings, mode, columns, ctx, source);
-    renderFreshnessIndicator(el, weatherData.metadata);
   }
 }

@@ -1,19 +1,14 @@
-import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
-import { renderFreshnessIndicator } from './FreshnessIndicator';
 import { Chart, LineController, LineElement, PointElement, LinearScale, TimeScale, Filler, Legend, Tooltip, Title, type ChartData, type ChartOptions, type Plugin } from 'chart.js';
 import 'chartjs-adapter-date-fns';
-import { TideCodeBlockSettings, TideData, tideUnitToUnitsSystem, TideCodeBlockDefaultSettings } from '../types';
+import { TideCodeBlockSettings, TideData, tideUnitToUnitsSystem } from '../types';
 import { tideStationTitle, tideStationTypeLabel } from '../utilities/TideTableData';
 import { renderTideStationMapIfRequested } from '../utilities/TideStationMap';
 import { getTideTimeline, parseNaiveTimestamp } from '../utilities/TideTime';
 import { TwilightInterval, TWILIGHT_STAGE_LABELS, twilightIntervalsForDay, twilightStageAt, splitSeriesAtBoundaries, densifySeries, twilightSegmentFill, paintSolarNoonLine } from '../utilities/SolarShading';
-import { TideDataService } from '../services/TideDataService';
 import { getElevationUnit } from "places-shared/units";
-import { BaseEnvironmentProcessor } from './BaseEnvironmentProcessor';
-import type { EnvironmentPluginHost } from './EnvironmentPluginHost';
-import { renderSettingsTraceIfRequested } from './SettingsDebugTrace';
+import { TideBlockProcessor } from './TideBlockProcessor';
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, TimeScale, Filler, Legend, Tooltip, Title);
 
@@ -23,48 +18,20 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 type TideChartPoint = { x: number; y: number; timestamp?: string };
 
-export class TideChartProcessor extends BaseEnvironmentProcessor {
-  private tideDataService: TideDataService;
-
-  constructor(plugin: EnvironmentPluginHost, tideDataService: TideDataService) {
-    super(plugin);
-    this.tideDataService = tideDataService;
-  }
+export class TideChartProcessor extends TideBlockProcessor {
+  protected readonly layout = 'chart';
 
   private chartDataBounds: { dataStart: number; dataEnd: number; hourlyEnd: number } | undefined;
   private twilightIntervals: TwilightInterval[] = [];
 
-  async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
-    await this.renderCodeBlock(source, el, ctx, {
-      errorMessage: 'Failed to render tide chart',
-      refreshLabel: 'Refresh tide chart',
-      render: async (forceRefresh) => {
-        const settings = this.tideDataService.parseCodeBlockSettings(source.settings, ctx);
-
-        settings.forceRefresh = forceRefresh;
-        const tideData = await this.tideDataService.getTideData(settings);
-
-        this.renderTideChart(el, tideData, settings, ctx, source);
-        renderFreshnessIndicator(el, tideData.metadata);
-        renderSettingsTraceIfRequested(el, source, ctx, this.plugin, 'places-tide-chart', TideCodeBlockDefaultSettings, settings);
-
-        return el;
-      },
-    });
-  }
-
-  renderTideChart(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
+  protected draw(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, processorContext: MarkdownPostProcessorContext): HTMLElement {
     _placesDom.addClass(el, 'tide-chart-container');
     
     const startDate = new Date(settings.startDate || new Date());
     const endDate = new Date(settings.endDate || new Date());
 
-    this.renderContinuousChart(el, tideData, settings, [startDate, endDate], ctx, source);
-  }
+    const dateRange: [Date, Date] = [startDate, endDate];
 
-  renderContinuousChart(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, dateRange: [Date, Date], processorContext: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
-    this.clearOutput(el);
-    
     const chartDiv = _placesDom.createDiv(el, 'tide-chart');
     
     if (settings.showStation) {
@@ -81,23 +48,6 @@ export class TideChartProcessor extends BaseEnvironmentProcessor {
     
     const canvas = _placesDom.createElement(chartContainer, 'canvas', { cls: 'tide-chart-canvas' });
     
-    if (processorContext && source) {
-      this.addFloatingRefreshButton(el, {
-        label: 'Refresh tide chart',
-        ctx: processorContext,
-        source,
-        onRefresh: async () => {
-          const settings = this.tideDataService.parseCodeBlockSettings(source.settings, processorContext);
-
-          settings.forceRefresh = true;
-          const tideData = await this.tideDataService.getTideData(settings);
-
-          this.renderTideChart(el, tideData, settings, processorContext, source);
-          renderFreshnessIndicator(el, tideData.metadata);
-        }
-      });
-    }
-
     const canvasContext = canvas.getContext('2d');
     
     if (!canvasContext) {
@@ -216,6 +166,8 @@ export class TideChartProcessor extends BaseEnvironmentProcessor {
     this.trackChart(el, processorContext, chart);
 
     this.renderTideSummary(chartDiv, tideData);
+
+    return el;
   }
 
   private renderTideSummary(container: HTMLElement, tideData: TideData): void {

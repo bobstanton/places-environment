@@ -9,7 +9,7 @@ Display sunrise, sunset, solar noon, day length, and twilight events for a locat
 
 ## Available code blocks
 
-| Code Block                      | Description                                     |
+| Code block                      | Description                                     |
 | ------------------------------- | ----------------------------------------------- |
 | `places-solar-table`            | Display solar events in a table                 |
 | `places-solar-chart`            | Display solar events as a chart                 |

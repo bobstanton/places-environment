@@ -1,45 +1,14 @@
-import type { ExtensionBlockInput } from 'places-shared/settings';
 import * as _placesDom from 'places-shared/utils';
-import { createTideButtons } from './TideButtons';
 import { type BlockRenderContext as MarkdownPostProcessorContext } from "places-shared/ui";
-import { renderFreshnessIndicator } from './FreshnessIndicator';
-import { TideCodeBlockSettings, TideData, TideCodeBlockDefaultSettings } from '../types';
+import { TideCodeBlockSettings, TideData } from '../types';
 import { buildTideEvents, tideEventsToRows, buildTideMoonPhaseRows, renderTideStationInfo } from '../utilities/TideTableData';
 import { renderTideStationMapIfRequested } from '../utilities/TideStationMap';
-import { TideDataService } from '../services/TideDataService';
-import { BaseEnvironmentProcessor } from './BaseEnvironmentProcessor';
-import type { EnvironmentPluginHost } from './EnvironmentPluginHost';
-import { renderSettingsTraceIfRequested } from './SettingsDebugTrace';
+import { TideBlockProcessor } from './TideBlockProcessor';
 
-export class TideTableProcessor extends BaseEnvironmentProcessor {
-  private tideDataService: TideDataService;
+export class TideTableProcessor extends TideBlockProcessor {
+  protected readonly layout = 'table';
 
-  constructor(plugin: EnvironmentPluginHost, tideDataService: TideDataService) {
-    super(plugin);
-    this.tideDataService = tideDataService;
-  }
-
-  async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
-    await this.renderCodeBlock(source, el, ctx, {
-      errorMessage: 'Failed to render tide table',
-      refreshLabel: 'Refresh tide table',
-      render: async (forceRefresh) => {
-        const settings = this.tideDataService.parseCodeBlockSettings(source.settings, ctx);
-
-        settings.forceRefresh = forceRefresh;
-        const tideData = await this.tideDataService.getTideData(settings);
-
-        this.renderTideTable(el, tideData, settings, ctx, source);
-        renderFreshnessIndicator(el, tideData.metadata);
-        renderSettingsTraceIfRequested(el, source, ctx, this.plugin, 'places-tide-table', TideCodeBlockDefaultSettings, settings);
-
-        return el;
-      },
-    });
-  }
-
-  private renderTideTable(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
-    this.clearOutput(el);
+  protected draw(el: HTMLElement, tideData: TideData, settings: TideCodeBlockSettings, ctx: MarkdownPostProcessorContext): HTMLElement {
 
     const container = _placesDom.createDiv(el, 'tide-table-container');
 
@@ -62,13 +31,7 @@ export class TideTableProcessor extends BaseEnvironmentProcessor {
       this.renderHtmlTable(container, buildTideMoonPhaseRows(tideData));
     }
 
-    createTideButtons({
-      container, renderTarget: el, tideData, settings, ctx, source,
-      service: this.tideDataService,
-      label: 'Refresh tide table',
-      addRefreshButton: (target, options) => this.addFloatingRefreshButton(target, options),
-      render: (data, refreshedSettings) => this.renderTideTable(el, data, refreshedSettings, ctx, source),
-    });
+    return container;
   }
 
   private renderHtmlTable(container: HTMLElement, rows: string[][]): void {

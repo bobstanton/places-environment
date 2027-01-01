@@ -48,17 +48,17 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
   }
 
   async processCodeBlock(source: ExtensionBlockInput, el: HTMLElement, ctx: MarkdownPostProcessorContext): Promise<void> {
-    await this.renderCodeBlock(source, el, ctx, {
+    await this.renderCodeBlock(el, ctx, {
       errorMessage: 'Failed to render solar table',
       refreshLabel: 'Refresh solar table',
       render: async () => {
-      const settings = this.parseCodeBlockSettings(source, ctx);
-      const solarData = await this.getSolarData(settings, ctx);
+        const settings = this.parseCodeBlockSettings(source, ctx);
+        const solarData = await this.getSolarData(settings, ctx);
+        const buttons = this.renderSolarTable(el, solarData, settings);
 
-      this.renderSolarTable(el, solarData, settings, ctx, source);
-      renderSettingsTraceIfRequested(el, source, ctx, this.plugin, 'places-solar-table', SolarCodeBlockDefaultSettings, settings);
+        renderSettingsTraceIfRequested(el, source, ctx, this.plugin, 'places-solar-table', SolarCodeBlockDefaultSettings, settings);
 
-        return el;
+        return buttons;
       },
     });
   }
@@ -145,7 +145,7 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
     return String(duration);
   }
 
-  private renderSolarTable(el: HTMLElement, solarData: SolarEvent[], settings: SolarCodeBlockSettings, ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
+  private renderSolarTable(el: HTMLElement, solarData: SolarEvent[], settings: SolarCodeBlockSettings): HTMLElement {
     this.clearOutput(el);
 
     const container = _placesDom.createDiv(el, 'solar-table-container');
@@ -229,7 +229,11 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
       }
     }
 
-    this.createFloatingButtonContainer(el, container, tableData, ctx, source);
+    const buttons = this.createButtonContainer(container);
+
+    createFloatingCopyButton({ buttonContainer: buttons, onCopy: () => this.copyMarkdownTable(tableData) });
+
+    return buttons;
   }
 
   // Where on the horizon an event happens, as `62° ENE`. Bearings are clockwise
@@ -267,26 +271,6 @@ export class SolarTableProcessor extends BaseEnvironmentProcessor {
     scrollEl.addEventListener('mousedown', stopPropagation);
     scrollEl.addEventListener('touchstart', stopPropagation, { passive: true });
     scrollEl.addEventListener('touchmove', stopPropagation, { passive: true });
-  }
-
-  private createFloatingButtonContainer(el: HTMLElement, container: HTMLElement, tableData: string[][], ctx: MarkdownPostProcessorContext, source: ExtensionBlockInput): void {
-    const buttonContainer = _placesDom.createDiv(container, 'places-floating-buttons');
-
-    createFloatingCopyButton({
-      buttonContainer,
-      onCopy: () => this.copyMarkdownTable(tableData),
-    });
-
-    this.addFloatingRefreshButton(el, {
-      buttonContainer, ctx, source,
-      label: 'Refresh solar table',
-      onRefresh: async () => {
-        const refreshSettings = this.parseCodeBlockSettings(source, ctx);
-        const refreshedSolarData = await this.getSolarData(refreshSettings, ctx);
-
-        this.renderSolarTable(el, refreshedSolarData, refreshSettings, ctx, source);
-      }
-    });
   }
 
   private async copyMarkdownTable(tableData: string[][]): Promise<void> {

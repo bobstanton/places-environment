@@ -58,11 +58,13 @@ function isFiniteNumberArray(value: unknown): value is number[] {
   return Array.isArray(value) && value.every(item => typeof item === 'number' && Number.isFinite(item));
 }
 
-function selectionJson(value: OverlayJsonValue, name: string): OverlayJsonValue {
+function selectionJson(value: OverlayJsonValue, name: string): unknown {
   if (typeof value !== 'string') return value;
 
   try {
-    return JSON.parse(value) as OverlayJsonValue;
+    const parsed: unknown = JSON.parse(value);
+
+    return parsed;
   } catch {
     throw new Error(`Invalid ${name}. Expected valid JSON.`);
   }
@@ -231,7 +233,7 @@ export function temporalSelection(selection: OverlaySelection): TemporalSelectio
   if (!relation) throw new Error('Invalid time relationship.');
   if (timeRange === undefined && (time === undefined || time === 'latest')) return undefined;
 
-  const timestamp = (value: OverlayJsonValue): number => {
+  const timestamp = (value: unknown): number => {
     const instant = normalizeOverlayTimestamp(value);
 
     if (instant === undefined) throw new Error('Time selections require ISO timestamps.');
@@ -241,7 +243,7 @@ export function temporalSelection(selection: OverlaySelection): TemporalSelectio
   const range = timeRange === undefined ? undefined : selectionJson(timeRange, 'timeRange');
 
   if (range !== undefined && (!Array.isArray(range) || range.length !== 2)) throw new Error('Invalid timeRange. Expected [start, end].');
-  const endpoints = range as readonly OverlayJsonValue[] | undefined;
+  const endpoints: readonly unknown[] | undefined = range;
   const start = timestamp(endpoints ? endpoints[0] : time!);
   const end = timestamp(endpoints ? endpoints[1] : time!);
 

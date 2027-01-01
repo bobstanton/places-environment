@@ -23,10 +23,10 @@ export const TERRAIN_TILES: Readonly<Record<string, TerrainDemSpec>> = {
 };
 
 export const MAPTERHORN_IMAGERY = rasterTilePreset({
-  id: 'mapterhorn-imagery',
+  id: 'mapterhorn-imagery-environment',
   provider: 'environment',
   description: 'True-color imagery beneath map labels',
-  url: () => 'https://tiles.mapterhorn.com/imagery/{z}/{x}/{y}.webp',
+  tileJson: () => 'https://tiles.mapterhorn.com/imagery.json',
   tileSize: 512,
   attribution: MAPTERHORN_ATTRIBUTION,
 });

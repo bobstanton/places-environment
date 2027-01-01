@@ -1,9 +1,13 @@
+import { NOAA_DEFAULTS } from '../services/NoaaPolicy';
 import { SYNCED_CACHE_KEYS } from '../services/EnvironmentHost';
 import { arrayOf, shape, optional, isText, isFiniteNumber, isOneOf, loggedRequestUrl as requestUrl, logger } from "places-shared/utils";
 import { DistanceCalculator, longitudeDelta, type Coordinate } from "places-shared/geo";
-import { trackApiUsage, type ApiUsageOrigin, type ApiUsageRecorder } from "places-shared/services";
+import { FixedIntervalRateLimiter, runWithServerPolicy, trackApiUsage, type ApiUsageOrigin, type ApiUsageRecorder } from "places-shared/services";
 
 const NOAA_USAGE = { provider: 'noaa', service: 'tides' } as const;
+
+const TIDE_POLICY = { ...NOAA_DEFAULTS, id: 'places-environment:noaa-tides' };
+const tideSpacing = new FixedIntervalRateLimiter(150);
 
 const APPLICATION_ID = 'Places-Obsidian';
 
@@ -91,6 +95,14 @@ export class NoaaApiService {
 
   constructor(private catalogStore?: StationCatalogStore, private usage?: ApiUsageRecorder) {}
 
+  private request(url: string, origin?: ApiUsageOrigin) {
+    return runWithServerPolicy(TIDE_POLICY, async () => {
+      await tideSpacing.wait();
+      return trackApiUsage(this.usage, { ...NOAA_USAGE, origin }, () => requestUrl({ url, throw: false }));
+    });
+  }
+
+
   private parseApiError(data: NoaaErrorResponse, context: string): void {
     if (data?.error?.message) {
       throw new Error(`[NOAA ${context}] ${data.error.message}`);
@@ -146,7 +158,7 @@ export class NoaaApiService {
 
   private async fetchStationCatalog(origin?: ApiUsageOrigin): Promise<StationMetadata[]> {
     const url = `${this.METADATA_BASE}/stations.json?type=tidepredictions`;
-    const resp = await trackApiUsage(this.usage, { ...NOAA_USAGE, origin }, () => requestUrl({ url }));
+    const resp = await this.request(url, origin);
 
     if (resp.status !== 200 || !resp.text) {
       throw new Error(`[NOAA] Failed to fetch stations: HTTP ${resp.status}`);
@@ -254,7 +266,7 @@ export class NoaaApiService {
     });
 
     const url = `${this.BASE}/datagetter?${String(params)}`;
-    const resp = await trackApiUsage(this.usage, { ...NOAA_USAGE, ...(options.origin ? { origin: options.origin } : {}) }, () => requestUrl({ url }));
+    const resp = await this.request(url, options.origin);
 
     if (resp.status !== 200 || !resp.text) {
       throw new Error(`[NOAA] Failed to fetch tide predictions: HTTP ${resp.status}`);
@@ -270,7 +282,7 @@ export class NoaaApiService {
   async getStationMetadata(stationId: string, origin?: ApiUsageOrigin): Promise<StationMetadata | null> {
     try {
       const directUrl = `${this.METADATA_BASE}/stations/${stationId}.json`;
-      const resp = await trackApiUsage(this.usage, { ...NOAA_USAGE, origin }, () => requestUrl({ url: directUrl }));
+      const resp = await this.request(directUrl, origin);
 
       if (resp.status === 200 && resp.text) {
         const data = parseNoaaJson(resp.text, stationsResponse);
@@ -301,7 +313,7 @@ export class NoaaApiService {
       throw new Error(`[NOAA] Invalid datums URL for station ${stationId}`);
     }
 
-    const resp = await trackApiUsage(this.usage, { ...NOAA_USAGE, origin }, () => requestUrl({ url: datumsUrl }));
+    const resp = await this.request(datumsUrl, origin);
 
     if (resp.status !== 200 || !resp.text) {
       throw new Error(`[NOAA] Failed to fetch datums for station ${stationId}: HTTP ${resp.status}`);

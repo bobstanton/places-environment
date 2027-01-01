@@ -50,11 +50,17 @@ const NIGHT_EMOJIS: Record<number, string> = {
   2: '☁️',
 };
 
-export function getWeatherEmoji(code: number): string {
+export function weatherCodeOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+export function getWeatherEmoji(code: number | null): string {
+  if (code === null) return '';
   return WMO_CODES[code]?.emoji ?? '❓';
 }
 
-export function getTimeAwareWeatherEmoji(code: number, time: Date, sunrise: Date | null, sunset: Date | null): string {
+export function getTimeAwareWeatherEmoji(code: number | null, time: Date, sunrise: Date | null, sunset: Date | null): string {
+  if (code === null) return '';
   if (!isDaytime(time, sunrise, sunset) && code in NIGHT_EMOJIS) {
     return NIGHT_EMOJIS[code];
   }
@@ -68,7 +74,8 @@ function isDaytime(time: Date, sunrise: Date | null, sunset: Date | null): boole
   return time >= sunrise && time < sunset;
 }
 
-export function getWeatherDescription(code: number): string {
+export function getWeatherDescription(code: number | null): string {
+  if (code === null) return '';
   return WMO_CODES[code]?.description ?? 'Unknown';
 }
 
@@ -88,7 +95,8 @@ export function getWeatherSeverity(code: number): number {
   return 0;
 }
 
-export function getWeatherSeverityClass(code: number): string {
+export function getWeatherSeverityClass(code: number | null): string {
+  if (code === null) return 'unknown';
   const severity = getWeatherSeverity(code);
   const classes = ['clear', 'mild', 'moderate', 'severe'];
 

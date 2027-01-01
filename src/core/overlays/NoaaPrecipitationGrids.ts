@@ -12,9 +12,9 @@ const hour = 3_600_000;
 const regions: Record<string, string> = { conus: 'co', alaska: 'ak', hawaii: 'hi', 'puerto-rico': 'pr' };
 const scenarios: Record<string, string> = { expected: 'ipndfd', 'low-end': 'ip0p10', '25th-percentile': 'ip0p25', median: 'ip0p50', '75th-percentile': 'ip0p75', 'high-end': 'ip0p90' };
 const forecastProducts = [
-  { id: 'noaa-snowfall-forecast', title: 'Forecast snowfall', code: 'pw', quantity: 'snow', thresholds: [0.1, 1, 2, 4, 6, 8, 12, 18] },
-  { id: 'noaa-ice-accumulation-forecast', title: 'Forecast ice accumulation', code: 'pz', quantity: 'ice', thresholds: [0.01, 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5] },
-  { id: 'noaa-liquid-precipitation-forecast', title: 'Forecast liquid-equivalent precipitation', code: 'pp', quantity: 'liquid', thresholds: [0.01, 0.1, 0.25, 0.5, 1, 2, 3, 4, 6, 8, 12] },
+  { id: 'noaa-snowfall-forecast-environment', title: 'Forecast snowfall', code: 'pw', quantity: 'snow', thresholds: [0.1, 1, 2, 4, 6, 8, 12, 18] },
+  { id: 'noaa-ice-accumulation-forecast-environment', title: 'Forecast ice accumulation', code: 'pz', quantity: 'ice', thresholds: [0.01, 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5] },
+  { id: 'noaa-liquid-precipitation-forecast-environment', title: 'Forecast liquid-equivalent precipitation', code: 'pp', quantity: 'liquid', thresholds: [0.01, 0.1, 0.25, 0.5, 1, 2, 3, 4, 6, 8, 12] },
 ] as const;
 
 function choice(key: string, label: string, values: readonly string[], defaultValue = values[0]): OverlayParameterDefinition {
@@ -148,7 +148,7 @@ function preset(client: NoaaOverlayClient, id: string, title: string, parameters
 }
 
 export function noaaPrecipitationGrids(client: NoaaOverlayClient): ManagedOverlayPreset[] {
-  return [preset(client, 'noaa-snowfall-observed', 'Analyzed snowfall', [choice('period', 'Accumulation', ['6h', '24h', '48h', '72h', 'season'], '24h')], observed),
+  return [preset(client, 'noaa-snowfall-observed-environment', 'Analyzed snowfall', [choice('period', 'Accumulation', ['6h', '24h', '48h', '72h', 'season'], '24h')], observed),
     ...forecastProducts.map(product => preset(client, product.id, product.title, [
       choice('region', 'Region', product.quantity === 'liquid' ? Object.keys(regions) : ['conus', 'alaska']),
       choice('period', 'Accumulation', ['6h', '12h', '24h', '36h', '48h', '60h', '66h', '72h'], '24h'),

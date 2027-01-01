@@ -1,15 +1,20 @@
+import { NOAA_DEFAULTS } from '../services/NoaaPolicy';
 import type { ServerRequestPolicy } from 'places-shared/services';
 import type { OverlayChoice } from 'places-shared/overlay';
 import { inches, inchesToMillimeters, type UnitsSystem } from 'places-shared/units';
 
-export const NOAA_MAP_SERVICE_POLICY: ServerRequestPolicy = { id: 'places-environment:noaa-mapservices', label: 'NOAA', timeoutMs: 15_000, pauseMs: 60_000 };
+export function noaaOverlayPolicy(url: string): ServerRequestPolicy | undefined {
+  const { hostname, pathname } = new URL(url);
 
-export function isNoaaMapService(url: string): boolean {
-  try {
-    return new URL(url).hostname === 'mapservices.weather.noaa.gov';
-  } catch {
-    return false;
+  if (hostname === 'mapservices.weather.noaa.gov') {
+    const service = pathname.match(/^.*?\/(?:Map|Image|Feature)Server(?=\/|$)/i)?.[0] ?? '/';
+
+    return { ...NOAA_DEFAULTS, id: 'places-environment:noaa-mapservices', service: service.toLowerCase(), maxConcurrentServices: 2 };
   }
+  if (hostname === 'www.nohrsc.noaa.gov' || hostname === 'www.wpc.ncep.noaa.gov') {
+    return { ...NOAA_DEFAULTS, id: `places-environment:${hostname}` };
+  }
+  return undefined;
 }
 
 export const NOAA_ATTRIBUTION = 'NOAA / National Weather Service';
